@@ -12,6 +12,7 @@ from pathlib import Path
 import sys
 import time
 import subprocess
+import signal
 import socket
 import select
 import termios
@@ -150,7 +151,7 @@ def compile_firmware(target_chip, opt_args, verbose=False):
         print(f"\033[91m[Monitor] Error: Compilation failed: {e}\033[0m")
         sys.exit(1)
 
-def start_pcie_cosim_bridge(debug=False):
+def start_pcie_cosim_bridge(ctx: SessionContext, blog_file_path):
     """Start PCIe Co-Simulation Bridge."""
     project_root = Path(__file__).resolve().parent
     parent_dir = project_root.parent
@@ -170,28 +171,33 @@ def start_pcie_cosim_bridge(debug=False):
 
     pcie_cosim_root = pcie_cosim_source_path.parents[2]
     bridge_image = pcie_cosim_root / "build" / "pcie_sim"
-    if debug or not bridge_image.exists():
-        if not bridge_image.exists():
-            print(f"[Monitor] PCI-Bridge image not found. Compiling {bridge_image}...")
-        try:
-            make_cmd = ["make", "debug"] if debug else ["make"]
-            subprocess.run(make_cmd, cwd=pcie_cosim_root, check=True)
-        except subprocess.CalledProcessError as e:
-            print(f"[🗙 Error] Compilation failed for {bridge_image}: {e}")
-            return None, None
 
-    if debug:
-        return None, bridge_image
+    make_cmd = ["make"]
+    if ctx.args.debug:
+        make_cmd.append("debug")
+    if ctx.args.trace:
+        make_cmd.append("trace")
+
+    try:
+        subprocess.run(make_cmd, cwd=pcie_cosim_root, check=True)
+    except subprocess.CalledProcessError as e:
+        print(f"[🗙 Error] Compilation failed for {bridge_image}: {e}")
+        return None, None
 
     print("\033[92m[Monitor] Spawning Terminal for PCI-Bridge...\033[0m")
 
+    log_dir = project_root / "logs"
     current_env = os.environ.copy()
 
+    bridge_pid = Path("/tmp/bridge.pid")
+    bridge_pid.unlink(missing_ok=True)
+
+    start_cmd = f"(echo $BASHPID > {bridge_pid}; exec stdbuf -oL {bridge_image} -Rvr) 2>&1 | tee {blog_file_path}"
     bridge_cmd = [
-        "xterm", "-hold", "-title", f"PCIe Co-Simulation Bridge",
-        "-e", str(bridge_image), f"-Rvr"
+        "xterm", "-title", "PCIe Co-Simulation Bridge",
+        "-e",  "bash", "-c", start_cmd
     ]
-    bridge_proc = subprocess.Popen(bridge_cmd, env=current_env)
+    bridge_proc = subprocess.Popen(bridge_cmd, cwd=log_dir, env=current_env)
     time.sleep(1.0) # Give bridge time to start
 
     return bridge_proc, bridge_image
@@ -268,8 +274,7 @@ def setup_qemu_base_target(ctx: SessionContext) -> tuple[str, list[str]]:
 
     return qemu_bin, qemu_args
 
-
-def setup_pci_bridge(qemu_args: list[str], enable_net: bool, run_sniffer: bool, debug: bool) -> tuple[any, any, any]:
+def setup_pci_bridge(qemu_args: list[str], ctx: SessionContext) -> tuple[any, any, any]:
     """Initialize PCIe co-simulation bridge and packet sniffing."""
     vfio_user_sock = Path("/tmp/vfio-pcie.sock")
 
@@ -277,7 +282,15 @@ def setup_pci_bridge(qemu_args: list[str], enable_net: bool, run_sniffer: bool, 
         print("\033[33m[Monitor] Warning: PCI-Bridge already run.\033[0m", flush=True)
         return None, None, None
 
-    bridge_proc, bridge_image = start_pcie_cosim_bridge(debug)
+    project_root_abs, log_dir, pcap_file_path, slog_file_path = resolve_absolute_paths()
+
+    blog_file_path = os.path.join(log_dir, "pcie_backend.log")
+    bridge_log_files = [blog_file_path]
+    if ctx.args.trace:
+        bridge_log_files.append(os.path.join(log_dir, "pcie_cosim.vcd"))
+    setup_log_directory(log_dir, bridge_log_files, max_backups=2)
+
+    bridge_proc, bridge_image = start_pcie_cosim_bridge(ctx, blog_file_path)
     if not bridge_proc:
         return None, None, bridge_image
 
@@ -285,9 +298,9 @@ def setup_pci_bridge(qemu_args: list[str], enable_net: bool, run_sniffer: bool, 
         print(f"\033[91m[Monitor] Fatal: PCI-Bridge failed to initialize. UDS '{vfio_user_sock}' not found.\033[0m")
         sys.exit(1)
 
-    if enable_net and run_sniffer:
-        project_root_abs, log_dir, pcap_file_path, slog_file_path = resolve_absolute_paths()
-        setup_log_directory(log_dir, pcap_file_path, slog_file_path, max_backups=2)
+    if ctx.enable_net and ctx.args.sniffer:
+        sniffer_log_files = [pcap_file_path, slog_file_path]
+        setup_log_directory(log_dir, sniffer_log_files, max_backups=2)
 
         sniffer_proc = start_vfio_user_pkt_sniffer(
             project_root=project_root_abs,
@@ -313,12 +326,7 @@ def setup_qemu_env(ctx: SessionContext) -> tuple:
     qemu_bin, qemu_args = setup_qemu_base_target(ctx)
 
     if ctx.args.chip == "x86-virt" and build_status(ctx.args.chip, "ENABLE_PCI"):
-        bridge_proc, sniffer_proc, bridge_image = setup_pci_bridge(
-            qemu_args=qemu_args,
-            enable_net=ctx.enable_net,
-            run_sniffer=ctx.args.sniffer,
-            debug=ctx.args.bridge
-        )
+        bridge_proc, sniffer_proc, bridge_image = setup_pci_bridge(qemu_args, ctx)
     else:
         bridge_proc, sniffer_proc, bridge_image = None, None, None
 
@@ -402,6 +410,10 @@ def parse_arguments(arm_chips, riscv_chips, enable_dbg, enable_net):
     parser.add_argument(
         "-m", "--mmio", action="store_true",
         help="Enable MMIO Unix domain socket for external peripheral co-simulation"
+    )
+    parser.add_argument(
+        "-t", "--trace", action="store_true",
+        help="Enable RTL waveform tracing (.vcd) for co-simulation, requires --chip=x86-virt"
     )
     args = parser.parse_args()
     return args
@@ -578,33 +590,36 @@ def main():
             stop_vfio_user_pkt_sniffer(sniffer_proc)
 
         process_list = [
-            (qemu_proc, "QEMU"),
-            (socat_proc, "Socat"),
-            (bridge_proc, "Bridge")
+            (bridge_proc, "Bridge", 3.0),
+            (socat_proc, "Socat", 1.0),
+            (qemu_proc, "QEMU", 1.0),
         ]
-        process_list.extend([(proc, "GDB") for proc in gdb_proc])
+        process_list.extend([(proc, "GDB", 1.0) for proc in gdb_proc])
 
-        for proc, name in process_list:
-            if not proc:
+        for proc, name, timeout in process_list:
+            if not proc or proc.poll() is not None:
                 continue
-
-            if proc.poll() is None:
-                try:
+            try:
+                if name == "Bridge" and Path("/tmp/bridge.pid").exists():
+                    bridge_pid = int(Path("/tmp/bridge.pid").read_text().strip())
+                    os.kill(bridge_pid, signal.SIGINT)
+                    Path("/tmp/bridge.pid").unlink(missing_ok=True)
+                else:
                     proc.terminate()
-                    proc.wait(timeout=1.0)
-                    print(f"[Monitor] Terminated {name}.")
-                except subprocess.TimeoutExpired:
-                    try:
-                        proc.kill()
-                        proc.wait()
-                        print(f"[Monitor] Force killed {name} (Timeout expired).")
-                    except Exception:
-                        pass
+                proc.wait(timeout=timeout)
+                print(f"[Monitor] Terminated {name}.")
+            except subprocess.TimeoutExpired:
+                try:
+                    proc.kill()
+                    proc.wait()
+                    print(f"[Monitor] Force killed {name} (Timeout expired).")
                 except Exception:
-                    try:
-                        proc.kill()
-                    except Exception:
-                        pass
+                    pass
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
 
         if bridge_proc:
             bridge_sockets = [

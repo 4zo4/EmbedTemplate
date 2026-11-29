@@ -31,16 +31,15 @@ def resolve_absolute_paths() -> Tuple[str, str, str, str]:
 
     return project_root, log_dir, pcap_file_path, slog_file_path
 
-def setup_log_directory(log_dir, pcap_file_path, slog_file_path, max_backups=2):
+def setup_log_directory(log_dir: str, log_files: list[str], max_backups=2):
     """Create the log directory (if it doesn't exist) and
        rotate old logs to preserve a history of executions."""
     if not os.path.exists(log_dir):
         os.makedirs(log_dir)
         print(f"[Monitor] Created logging directory: '{log_dir}/'", flush=True)
 
-    files = [pcap_file_path, slog_file_path]
-
-    for target in files:
+    rotated = False
+    for target in log_files:
         for i in range(max_backups - 1, 0, -1):
             src = f"{target}.{i}"
             dst = f"{target}.{i+1}"
@@ -48,8 +47,10 @@ def setup_log_directory(log_dir, pcap_file_path, slog_file_path, max_backups=2):
                 shutil.move(src, dst)
         if os.path.exists(target) and os.path.getsize(target) > 0:
             shutil.move(target, f"{target}.1")
+            rotated = True
 
-    print(f"[Monitor] Rotated historical logs (max backups: {max_backups})", flush=True)
+    if rotated:
+        print(f"[Monitor] Rotated historical logs (max backups: {max_backups})", flush=True)
 
 def configure_kernel_headers_for_vfio_user_pkt_sniffer():
     """Setup BPF kernel headers for multiple distributions."""
