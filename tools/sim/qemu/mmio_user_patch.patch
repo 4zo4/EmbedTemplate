@@ -1,3 +1,27 @@
+diff --git a/hw/arm/mps2-tz.c b/hw/arm/mps2-tz.c
+index f101c1b7..43181313 100644
+--- a/hw/arm/mps2-tz.c
++++ b/hw/arm/mps2-tz.c
+@@ -1270,6 +1270,7 @@ static void mps2_machine_reset(MachineState *machine, ResetType type)
+
+ static void mps2tz_class_init(ObjectClass *oc, const void *data)
+ {
++    machine_class_allow_dynamic_sysbus_dev(MACHINE_CLASS(oc), "mmio-user");
+     MachineClass *mc = MACHINE_CLASS(oc);
+     IDAUInterfaceClass *iic = IDAU_INTERFACE_CLASS(oc);
+     MPS2TZMachineClass *mmc = MPS2TZ_MACHINE_CLASS(oc);
+diff --git a/hw/arm/netduinoplus2.c b/hw/arm/netduinoplus2.c
+index a90dcbe8..fb11665e 100644
+--- a/hw/arm/netduinoplus2.c
++++ b/hw/arm/netduinoplus2.c
+@@ -56,6 +56,7 @@ static void netduinoplus2_init(MachineState *machine)
+
+ static void netduinoplus2_machine_init(MachineClass *mc)
+ {
++    machine_class_allow_dynamic_sysbus_dev(mc, "mmio-user");
+     static const char * const valid_cpu_types[] = {
+         ARM_CPU_TYPE_NAME("cortex-m4"),
+         NULL
 diff --git a/hw/arm/virt.c b/hw/arm/virt.c
 index 219597ca..35bfbc22 100644
 --- a/hw/arm/virt.c
@@ -27,7 +51,7 @@ index 6c1e4eff..c2918a6b 100644
 --- a/hw/i386/pc_q35.c
 +++ b/hw/i386/pc_q35.c
 @@ -354,6 +354,7 @@ static void pc_q35_machine_set_wdat(Object *o, bool value, Error **errp)
- 
+
  static void pc_q35_machine_options(MachineClass *m)
  {
 +    machine_class_allow_dynamic_sysbus_dev(m, "mmio-user");
@@ -40,7 +64,7 @@ index 1543ee66..f8a5c68a 100644
 +++ b/hw/misc/Kconfig
 @@ -258,3 +258,7 @@ config XLNX_ZYNQ_DDRC
      bool
- 
+
  source macio/Kconfig
 +
 +config MMIO_USER
@@ -63,7 +87,7 @@ index 51bac47a..06404e4f 100644
 +++ b/hw/riscv/virt.c
 @@ -1739,6 +1739,7 @@ static void virt_machine_class_init(ObjectClass *oc, const void *data)
      hc->plug = virt_machine_device_plug_cb;
- 
+
      machine_class_allow_dynamic_sysbus_dev(mc, TYPE_RAMFB_DEVICE);
 +    machine_class_allow_dynamic_sysbus_dev(mc, "mmio-user");
      machine_class_allow_dynamic_sysbus_dev(mc, TYPE_UEFI_VARS_SYSBUS);

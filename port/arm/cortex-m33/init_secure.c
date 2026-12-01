@@ -254,6 +254,9 @@ void init_sau(void)
     // Region 2: Non-Secure Peripherals Window
     cfg_sau_region(2, 0x40000000U, 0x4FFFFFF1U);
 
+    // Region 3: Non-Secure External MMIO User Window (0x88000000 - 0x8FFFFFFF)
+    cfg_sau_region(3, 0x88000000U, 0x8FFFFFE1U);
+
     // Enable SAU and synchronize memory mappings
     SAU_CTRL = 1;
     __asm volatile("dsb sy; isb sy" ::: "memory");

@@ -269,7 +269,7 @@ def setup_qemu_base_target(ctx: SessionContext) -> tuple[str, list[str]]:
     if ctx.mmio_sock:
         qemu_args.extend([
             "-chardev", f"socket,id=mmio-cosim,path={ctx.mmio_sock},server=on,wait={'on' if ctx.wait else 'off'}",
-            "-device", "mmio-user,chardev=mmio-cosim,base=0x90000000,size=0x10000000",
+            "-device", "mmio-user,chardev=mmio-cosim,base=0x88000000,size=0x08000000",
         ])
 
     return qemu_bin, qemu_args
