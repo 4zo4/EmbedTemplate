@@ -5,6 +5,6 @@
 #define LOG_SYSCTRL_TEST_INFO(...) LOG_ENTITY_INFO(ID_TEST(ENT_SYSCTRL), __VA_ARGS__)
 #define LOG_SYSCTRL_TEST_DEBUG(...) LOG_ENTITY_DEBUG(ID_TEST(ENT_SYSCTRL), __VA_ARGS__)
 
-#define SYSCTRL_TEST_NUM 3
+#define SYSCTRL_TEST_NUM 4
 extern test_desc_t SYSCTRL_tests[];
 extern const int   SYSCTRL_num_tests;

@@ -2,6 +2,8 @@ set(PATH_COMMON ${CMAKE_CURRENT_SOURCE_DIR}/../../common)
 set(PATH_COMMON_SRC ${PATH_COMMON}/src)
 set(PATH_DRIVERS ${CMAKE_CURRENT_SOURCE_DIR}/../drivers)
 set(SPEC_INC_DIR ${CMAKE_SOURCE_DIR}/third_party/lib/embedded-cli/lib/include)
+set(COMMON_INC_DIR ${CMAKE_SOURCE_DIR}/common/include)
+set(DDRSIM_INC_DIR "${COMMON_INC_DIR}/sim/ddr")
 
 # Path to common logs and arch headers
 # Path to common test headers
@@ -43,6 +45,7 @@ endif()
 
 if(ENABLE_SYSCTRL)
     set_property(SOURCE ${PATH_DRIVERS}/sysctrl/tests/test_sysctrl.c APPEND PROPERTY COMPILE_DEFINITIONS ENABLE_SYSCTRL)
+    set_source_files_properties(${PATH_DRIVERS}/sysctrl/tests/test_sysctrl.c PROPERTIES INCLUDE_DIRECTORIES "${DDRSIM_INC_DIR}")
 endif()
 
 if(ENABLE_TIMER)

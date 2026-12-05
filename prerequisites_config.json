@@ -13,6 +13,7 @@
       "ccache",
       "numactl",
       "perl",
+      "libevent-dev",
       "libfl-dev",
       "zlib1g-dev",
       "libgoogle-perftools-dev",
