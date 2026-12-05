@@ -53,3 +53,7 @@ void log_flash(log_writer_t writer);
 // automatically include the appropriate log marker and entity ID.
 void log_msg(const char *fmt, ...);
 void log_get_stats(log_stats_t *stats);
+// The following functions are used to retrieve the string representations of entities, domains, and log levels.
+const char *entity_name(uint8_t entity, bool cap);
+const char *domain_name(uint8_t domain, bool cap);
+const char *level_name(uint8_t level, bool cap);

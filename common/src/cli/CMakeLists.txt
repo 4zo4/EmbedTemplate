@@ -24,6 +24,7 @@ if(CLI) # full CLI
 set(CLI_SOURCES
     ${THIS_DIR}/cli_log.c
     ${THIS_DIR}/cli_main.c
+    ${THIS_DIR}/cli_common.c
     ${THIS_DIR}/cli_system.c
     ${THIS_DIR}/cli_dispatch.c
     ${THIS_DIR}/cli_system_diag.c
@@ -61,6 +62,7 @@ target_link_libraries(cli_lib PUBLIC embedded_cli_lib)
 else() # minimal CLI
 set(CLI_SOURCES
     ${THIS_DIR}/cli_mini.c
+    ${THIS_DIR}/cli_common.c
 )
 add_library(cli_lib OBJECT ${CLI_SOURCES})
 endif() # CLI

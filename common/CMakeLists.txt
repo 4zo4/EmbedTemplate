@@ -111,6 +111,7 @@ add_subdirectory(src/cli)
 # --- Infrastructure (infra_lib) ---
 set(INFRA_SOURCES
     ${THIS_DIR}/src/fifo.c
+    ${THIS_DIR}/src/diagnostic/logging/log_str.c
     ${THIS_DIR}/src/diagnostic/logging/log_infra.c
 )
 set(INFRA_INC_DIRS
