@@ -35,8 +35,9 @@ typedef enum {
 #define ENT_SYSCTRL "\x06"
 #define ENT_TIMER "\x07"
 #define ENT_UART "\x08"
-#define ENT_BLE "\x09"
-#define ENT_MQTT "\x0a"
+#define ENT_DDR "\x09"
+#define ENT_BLE "\x0a"
+#define ENT_MQTT "\x0b"
 
 // Entity IDs
 typedef enum {
@@ -49,9 +50,10 @@ typedef enum {
     ENTITY_SYSCTRL,
     ENTITY_TIMER,
     ENTITY_UART,
+    ENTITY_DDR,
     ENTITY_BLE,
     ENTITY_MQTT,
-    MAX_ENTITY
+    MAX_ENTITY // Total number of entities (12)
 } entity_e;
 
 #define NUM_ENTITIES MAX_ENTITY

@@ -146,7 +146,7 @@ def compile_firmware(target_chip, opt_args, verbose=False):
         subprocess.run(cmake_gen, check=True)
         print(f"[Monitor] Building: {' '.join(cmake_build)}")
         subprocess.run(cmake_build, check=True)
-        print("\033[92m[Monitor] Compilation successfull.\033[0m")
+        print("\033[92m[Monitor] Compilation successful.\033[0m")
     except subprocess.CalledProcessError as e:
         print(f"\033[91m[Monitor] Error: Compilation failed: {e}\033[0m")
         sys.exit(1)
