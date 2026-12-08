@@ -19,16 +19,20 @@
 #include "verilated_vcd_c.h"     // For .vcd waveform generation
 #include "Vdram_sim.h"           // Top-level class for sim_top.sv
 #include "Vdram_sim___024root.h" // Access to root scope (required for public signals)
-#include "Vdram_sim.h"
 
-#include "ddr_phy_training.h"
-#include "system.h" // For cdelay()
+#include "system.h" // From LiteDram for cdelay()
 
 #define DDR_SIM_HOST
 #include "ddr_sim.h"
+#include "ddr_phy_training_if.h"
 #include "log.h"
 #include "log_marker.h"
 #include "utils.h"
+
+extern "C" {
+#include "generated/csr.h"
+#include "generated/sdram_phy.h"
+}
 
 // Logging Macros for Simulation specific System-Level Messages
 #define LOG_SIM_CRITICAL(...) LOG_ENTITY_CRITICAL(ID_SYS(ENT_SIM), __VA_ARGS__)
@@ -37,8 +41,12 @@
 #define LOG_SIM_INFO(...) LOG_ENTITY_INFO(ID_SYS(ENT_SIM), __VA_ARGS__)
 #define LOG_SIM_DEBUG(...) LOG_ENTITY_DEBUG(ID_SYS(ENT_SIM), __VA_ARGS__)
 
+void init_lpddr5_top();
+int  dispatch_ddr4_training(int mem_type, DdrMbox &mbox);
+int  dispatch_lpddr5_training(int mem_type, DdrMbox &mbox, uint32_t event_notify);
+
+Vdram_sim                   *top = nullptr;
 static VerilatedVcdC        *tfp = nullptr;
-static Vdram_sim            *top = nullptr;
 static vluint64_t            sim_time = 0;
 static volatile sig_atomic_t terminated = 0;
 
@@ -52,9 +60,9 @@ static inline void topEval()
     sim_time += 5;
 }
 
-static std::string get_vcd_path()
+std::string get_vcd_path(const char *waveform_name = STR(WAVEFORM_NAME))
 {
-    std::string filename = std::string(STR(WAVEFORM_NAME)) + ".vcd";
+    std::string filename = std::string(waveform_name) + ".vcd";
 #ifdef LOG_DIR
     std::filesystem::path dir(STR(LOG_DIR));
     std::error_code       ec;
@@ -65,7 +73,7 @@ static std::string get_vcd_path()
 #endif
 }
 
-static inline void simStepCycles(uint32_t cycles)
+void simStepCycles(uint32_t cycles)
 {
     for (uint32_t i = 0; i < cycles && !terminated; i++) {
         top->clk = 0;
@@ -244,11 +252,6 @@ extern "C" void cdelay(int i)
         simStepCycles(static_cast<uint32_t>(i));
 }
 
-extern "C" {
-#include "generated/csr.h"
-#include "generated/sdram_phy.h"
-}
-
 #define MAX_DDR_TRANSACTION_CYCLES 250
 #define TRANSACTION_CYCLES_COUNT(tran_cycles) uint32_t tran_cycles = 0
 #define STATS_PRINT_TRANSACTION_CYCLES(tran_cycles) "max transaction cycles: %u", tran_cycles
@@ -405,6 +408,110 @@ static void sendAll(int fd, const void *buf, size_t len)
     }
 }
 
+static inline void copy_u64(void *dst, const void *src, uint32_t len)
+{
+    uint8_t       *d = (uint8_t *)dst;
+    const uint8_t *s = (const uint8_t *)src;
+
+    uint32_t misalign = (uint32_t)((uintptr_t)d & 0x7U);
+    uint32_t align_bytes = (8U - misalign) & 0x7U;
+
+    if (align_bytes > 0U && align_bytes <= len) {
+        if (align_bytes & 1U) {
+            *d = *s;
+            d += 1;
+            s += 1;
+        }
+        if (align_bytes & 2U) {
+            *(uint16_t *)d = *(const uint16_t *)s;
+            d += 2;
+            s += 2;
+        }
+        if (align_bytes & 4U) {
+            *(uint32_t *)d = *(const uint32_t *)s;
+            d += 4;
+            s += 4;
+        }
+        len -= align_bytes;
+    }
+
+    // 64-bit (QWORD) Copy - High Speed
+    while (len >= 8) {
+        *(uint64_t *)d = *(const uint64_t *)s;
+        d += 8;
+        s += 8;
+        len -= 8;
+    }
+
+    // 32-bit (DWORD) Copy - Remainder
+    if (len >= 4) {
+        *(uint32_t *)d = *(const uint32_t *)s;
+        d += 4;
+        s += 4;
+        len -= 4;
+    }
+
+    // 16-bit (WORD) Copy - Remainder
+    if (len >= 2) {
+        *(uint16_t *)d = *(const uint16_t *)s;
+        d += 2;
+        s += 2;
+        len -= 2;
+    }
+
+    // Final Byte
+    if (len > 0) {
+        *d = *s;
+    }
+}
+
+static void parse_mmio_msg(MmioUserMsg &msg, DdrMbox &mbox, uint32_t &event_notify)
+{
+#ifdef ENABLE_DEBUG
+    if (msg.addr & 3U) {
+        LOG_SIM_WARNING("Unaligned MMIO access at addr=0x%08x", msg.addr);
+    }
+#endif
+    const uint32_t off = static_cast<uint32_t>(msg.addr);
+    const uint32_t size = static_cast<uint32_t>(msg.size);
+
+    auto *mbox_ptr = reinterpret_cast<uint8_t *>(&mbox);
+
+    if (msg.op == MMIO_USER_WRITE) {
+        switch (off & ~0x3U) {
+        case DDR_CTRL_REG:
+            copy_u64(mbox_ptr + off, &msg.data, size);
+            if (mbox.ctrl == DDR_CTRL_START_TRAIN) {
+                mbox.status = DDR_STATUS_BUSY;
+                event_notify |= EVT_DDR_START_TRAIN;
+                LOG_DDR_INFO("Doorbell START_TRAIN latched (BUSY=1)");
+            } else if (mbox.status & DDR_STATUS_TRAIN_DONE) {
+                event_notify |= EVT_DDR_CTRL_UPDATE;
+                LOG_DDR_INFO("Control update to 0x%08x (TRAIN_DONE=1, BUSY=0)", mbox.ctrl);
+            }
+            break;
+        case DDR_STATUS_REG:
+            // Status is RO from guest firmware; ignore writes (or support W1C if needed)
+            break;
+        case DDR_CONFIG_REG:
+            copy_u64(mbox_ptr + off, &msg.data, size);
+            event_notify |= EVT_DDR_CFG_UPDATE;
+            LOG_DDR_INFO("Config set to 0x%08x (mem_type=%u, corner=%u)", mbox.config, DDR_GET_MEM_TYPE(mbox.config), DDR_GET_PROCESS_CORNER(mbox.config));
+            break;
+        default:
+            // Generic write to mbox.data (e.g. stage_mask, MR overrides, etc.)
+            copy_u64(mbox_ptr + off, &msg.data, size);
+            break;
+        }
+        return;
+    }
+
+    if (msg.op == MMIO_USER_READ) {
+        msg.data = 0;
+        copy_u64(&msg.data, mbox_ptr + off, size);
+    }
+}
+
 int main(int argc, char **argv)
 {
     bool        wait_mode = false;
@@ -427,6 +534,7 @@ int main(int argc, char **argv)
         }
     }
     installSignalHandlers();
+    log_set_level(DOMAIN_SYS, ENTITY_DDR, LOG_LEVEL_INFO);
     log_set_level(DOMAIN_SYS, ENTITY_SIM, LOG_LEVEL_INFO);
 
     LOG_SIM_INFO("Starting RTL Reset Sequence...");
@@ -444,6 +552,7 @@ int main(int argc, char **argv)
 #else
     top->sim_trace = 0;
 #endif
+    init_lpddr5_top();
 
     // Wait for LiteDRAM internal POR counter to release user_rst
     while (top->user_rst && !terminated) {
@@ -461,8 +570,8 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    DdrMbox mbox{};
-    bool    pending_train = false;
+    alignas(8) static DdrMbox mbox{};
+    static uint32_t           event_notify = 0;
 
     while (!Verilated::gotFinish() && !terminated) {
         simStepCycles(1);
@@ -477,99 +586,53 @@ int main(int argc, char **argv)
                 LOG_SIM_ERROR("MMIO socket %s on recvAll, exiting loop.", mmio_sock.c_str());
                 break;
             }
+#ifdef ENABLE_DEBUG
             std::cout << "[ddr_sim] <-- RX MMIO " << (msg.op == MMIO_USER_WRITE ? "WR" : "RD")
                       << " addr=0x" << std::hex << msg.addr
                       << " size=" << std::dec << msg.size
                       << " data=0x" << std::hex << msg.data << std::dec << std::endl;
             std::fflush(stdout);
-
+#endif
             if (msg.addr < DDR_MBOX_SIZE) {
-                if (msg.op == MMIO_USER_WRITE) {
-                    if (msg.addr == DDR_CTRL_REG) {
-                        mbox.ctrl = static_cast<uint32_t>(msg.data);
-                        if (mbox.ctrl == DDR_CTRL_START_TRAIN) {
-                            mbox.status = DDR_STATUS_BUSY;
-                            pending_train = true;
-                            std::cout << "[ddr_sim] Doorbell START_TRAIN latched (BUSY=1)" << std::endl;
-                        }
-                    } else if (msg.addr == DDR_CONFIG_REG) {
-                        mbox.config = static_cast<uint32_t>(msg.data);
-                        std::cout << "[ddr_sim] Config set to 0x" << std::hex << mbox.config << std::dec << std::endl;
-                    }
-                } else {
-                    if (msg.addr == DDR_CTRL_REG) {
-                        msg.data = mbox.ctrl;
-                    } else if (msg.addr == DDR_STATUS_REG) {
-                        msg.data = mbox.status;
-                    } else if (msg.addr == DDR_CONFIG_REG) {
-                        msg.data = mbox.config;
-                    } else if (msg.addr >= DDR_TELEM_BASE_REG && msg.addr < DDR_TELEM_END_REG) {
-                        msg.data = mbox.telem[(msg.addr - DDR_TELEM_BASE_REG) >> 2];
-                    }
-                }
+                parse_mmio_msg(msg, mbox, event_notify);
             } else if (msg.addr >= DDR_MEM_OFFSET && msg.addr < DDR_MEM_OFFSET + DDR_MEM_SIZE) {
                 uint32_t ddr_off = static_cast<uint32_t>(msg.addr - DDR_MEM_OFFSET);
                 if (msg.op == MMIO_USER_WRITE) {
+#ifdef ENABLE_DEBUG
                     std::cout << "[ddr_sim] AXI4 WR off=0x" << std::hex << ddr_off
                               << " val=0x" << msg.data << std::dec << std::endl;
+#endif
                     axiWriteLiteDram(ddr_off, msg.data, msg.size);
                 } else {
                     msg.data = axiReadLiteDram(ddr_off, msg.size);
+#ifdef ENABLE_DEBUG
                     std::cout << "[ddr_sim] AXI4 RD off=0x" << std::hex << ddr_off
                               << " -> 0x" << msg.data << std::dec << std::endl;
+#endif
                 }
             } else {
                 std::cout << "[ddr_sim] WARN: Unmapped MMIO offset 0x" << std::hex << msg.addr << std::dec << std::endl;
             }
 
             sendAll(fd, &msg, sizeof(msg));
+#ifdef ENABLE_DEBUG
             std::cout << "[ddr_sim] --> TX ACK data=0x" << std::hex << msg.data << std::dec << std::endl;
             std::fflush(stdout);
+#endif
         }
 
-        if (pending_train) {
-            pending_train = false;
-
-            std::cout << "[ddr_sim] [Stage 1/3] Running DDR PHY analog training (MDL/ZQ/PBD/2D Eye)..." << std::endl;
-            std::fflush(stdout);
-            init_ddr_phy_training(static_cast<ddr_process_corner_t>(mbox.config & 0x3U));
-            ddr_phy_telemetry_t telem{};
-            int32_t             train_rc = start_ddr_phy_training(&telem);
-            std::cout << "[ddr_sim] [Stage 1/3] DDR PHY Training Done (rc=" << train_rc << ")" << std::endl;
-            std::cout << "[ddr_sim] [Stage 2/3] Running LiteDRAM init_sequence()..." << std::endl;
-            std::fflush(stdout);
-            init_sequence();
-            std::cout << "[ddr_sim] [Stage 2/3] init_sequence() done" << std::endl;
-            std::cout << "[ddr_sim] [Stage 3/3] Setting sdram_dfii_control=0x" << std::hex << (DFII_CONTROL_SEL | DFII_CONTROL_CKE | DFII_CONTROL_ODT | DFII_CONTROL_RESET_N) << std::dec << " ddrctrl_init_done=1..." << std::endl;
-            std::fflush(stdout);
-            /* Hand DFI bus ownership to the LiteDRAM hardware controller and hold static DDR4 control pins:
-             *   DFII_CONTROL_SEL     (0x01): Mux DFI master from SW DFII CSRs (0) to HW MemCtrl (1)
-             *   DFII_CONTROL_CKE     (0x02): Assert DRAM Clock Enable HIGH (1 = active, 0 = Self-Refresh/Power-Down)
-             *   DFII_CONTROL_ODT     (0x04): Enable DRAM On-Die Termination (1 = RTT_NOM active for signal integrity)
-             *   DFII_CONTROL_RESET_N (0x08): Deassert active-low DRAM RESET_n pin (1 = normal operation, 0 = hard reset)
-             */
-            sdram_dfii_control_write(DFII_CONTROL_SEL | DFII_CONTROL_CKE | DFII_CONTROL_ODT | DFII_CONTROL_RESET_N);
-            ddrctrl_init_done_write(1);
-            simStepCycles(20);
-
-            if ((train_rc == 0) && top->init_done && !top->init_error) {
-                mbox.telem[0] = telem.mdl_baseline_taps;
-                mbox.telem[1] = (static_cast<uint32_t>(telem.optimal_vref_code) << 8) | telem.optimal_dqs_tap;
-                mbox.telem[2] = (static_cast<uint32_t>(telem.zq_pu_code) << 8) | telem.zq_pd_code;
-                mbox.telem[3] = (static_cast<uint32_t>(telem.eye_width_taps) << 16) | telem.eye_height_steps;
-                mbox.status = 0x2; /* TRAIN_DONE = 1, BUSY = 0 */
-                std::cout << "[ddr_sim] DRAM Training PASS: MDL=" << telem.mdl_baseline_taps
-                          << " ZQ=" << (int)telem.zq_pu_code << "/" << (int)telem.zq_pd_code
-                          << " Vref=" << (int)telem.optimal_vref_code
-                          << " DQS_tap=" << (int)telem.optimal_dqs_tap
-                          << " Eye=" << telem.eye_width_taps << "x" << telem.eye_height_steps << std::endl;
+        if (event_notify) {
+            int mem_type = DDR_GET_MEM_TYPE(mbox.config);
+            int rc = 0;
+            if (mem_type == MEM_TYPE_DDR4) {
+                rc = dispatch_ddr4_training(MEM_TYPE_DDR4, mbox);
+            } else if (mem_type == MEM_TYPE_LPDDR5) {
+                rc = dispatch_lpddr5_training(MEM_TYPE_LPDDR5, mbox, event_notify);
             } else {
-                mbox.status = 0x4; /* TRAIN_ERR = 1, BUSY = 0 */
-                std::cout << "[ddr_sim] DRAM Training FAIL: rc=" << train_rc
-                          << ", init_done=" << (int)top->init_done
-                          << ", init_error=" << (int)top->init_error << std::endl;
+                LOG_SIM_ERROR("Unsupported memory type 0x%X in config=0x%08X", mem_type, mbox.config);
+                rc = -1;
             }
-            std::fflush(stdout);
+            event_notify = 0;
         }
     }
 

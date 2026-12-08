@@ -12,6 +12,8 @@ set(LOG_INC_DIRS
     ${THIS_DIR}/include
     ${THIS_DIR}/include/diagnostic/logging
 )
+set(DDRSIM_DIR ${THIS_DIR}/src/sim/ddr)
+set(DDRSIM_INC_DIR ${THIS_DIR}/include/sim/ddr)
 
 set(TFA_LIBC_SOURCES
     ${TFA_LIBC_SRC_DIR}/printf.c
@@ -172,3 +174,15 @@ if(CLI)
         ${OFLAGS}
     )
 endif()
+
+# --- DDR Sim (ddr_sim_lib) ---
+set(DDRSIM_SOURCES
+    ${DDRSIM_DIR}/ddr_sim_ddr4.c
+    ${DDRSIM_DIR}/ddr_sim_dispatch.c
+    ${DDRSIM_DIR}/ddr_sim_lpddr5.c
+)
+add_library(ddr_sim_lib OBJECT ${DDRSIM_SOURCES})
+target_include_directories(ddr_sim_lib PRIVATE
+    ${DDRSIM_INC_DIR}
+    ${LOG_INC_DIRS}
+)

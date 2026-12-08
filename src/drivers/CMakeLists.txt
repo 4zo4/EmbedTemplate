@@ -88,5 +88,9 @@ target_include_directories(soc_drivers PRIVATE
 )
 if(BARE_METAL)
     target_compile_definitions(soc_drivers PRIVATE BARE_METAL)
+    target_link_libraries(soc_drivers PRIVATE
+        $<$<BOOL:${ENABLE_SYSCTRL}>:ddr_sim_lib>
+)
+
 endif()
 target_compile_options(soc_drivers PRIVATE -fno-builtin-printf -fno-builtin-puts -Wall -Wextra)

@@ -6,29 +6,46 @@ COMMON_INC_DIR := $(COMMON_DIR)/include
 COMMON_SRC_DIR := $(COMMON_DIR)/src
 LOG_DIR := $(PROJECT_ROOT)/logs
 SIM_DIR := $(abspath $(DDRSIM_DIR)/..)
+COMMON_SIM_DIR := $(SIM_DIR)/common
+DDRSIM_HDL_DIR := $(DDRSIM_DIR)/hdl
 
 TARGET = dram_sim
+PHY_TARGET = lpddr5_phy
 BUILD_DIR = $(PROJECT_ROOT)/build/$(TARGET)/build
+PHY_BUILD_DIR := $(PROJECT_ROOT)/build/$(TARGET)/phy_build
 
 VERILATOR = verilator
 NUM_THREADS = 1
 TOP_MODULE = $(TARGET)
+PHY_TOP_MODULE = $(PHY_TARGET)
 ENABLE_TEST ?= $(if $(filter test,$(MAKECMDGOALS)),1,0)
 ENABLE_TRACE ?= $(if $(filter trace,$(MAKECMDGOALS)),1,0)
 ENABLE_DEBUG ?= $(if $(filter debug,$(MAKECMDGOALS)),1,0)
 WAVEFORM_NAME ?= $(TARGET)
+PHY_WAVEFORM_NAME ?= $(PHY_TARGET)
 
 LITEDRAM_GEN ?= litedram_gen
 LITEDRAM_YAML ?= $(PROJECT_ROOT)/tools/sim/litedram/litedram_ddr4_sim.yml
 LITEDRAM_NAME ?= $(TARGET)
 LITEDRAM_GEN_DIR := $(PROJECT_ROOT)/build/$(TARGET)
-LITEDRAM_RTL = $(LITEDRAM_GEN_DIR)/gateware/$(LITEDRAM_NAME).v
-HDL_SOURCES = $(LITEDRAM_RTL)
+LITEDRAM_HDL = $(LITEDRAM_GEN_DIR)/gateware/$(LITEDRAM_NAME).v # integrated LiteDRAM HDLs for DDR4 Memory Controller and PHY
 
+# --- HDL Sources ---
+# Custom LPDDR5 PHY HDL sources
+PHY_HDL_SOURCES = \
+	$(DDRSIM_HDL_DIR)/lpddr5_dram_model.sv \
+	$(DDRSIM_HDL_DIR)/lpddr5_mr_file.sv \
+	$(DDRSIM_HDL_DIR)/lpddr5_mr_pkg.sv \
+	$(DDRSIM_HDL_DIR)/lpddr5_phy.sv
+
+# --- C++ Sources ---
 CPP_SOURCES = \
 	$(DDRSIM_DIR)/ddr_cosim.cpp \
-	$(DDRSIM_DIR)/ddr_phy_training.cpp \
-	$(SIM_DIR)/common/log_infra.cpp \
+	$(DDRSIM_DIR)/ddr4_phy_training.cpp \
+	$(DDRSIM_DIR)/ddr4_phy_training_if.cpp \
+	$(DDRSIM_DIR)/lpddr5_phy_training.cpp \
+	$(DDRSIM_DIR)/lpddr5_phy_training_if.cpp \
+	$(COMMON_SIM_DIR)/log_infra.cpp \
 	$(COMMON_SRC_DIR)/cli/cli_common.c \
 	$(COMMON_SRC_DIR)/lib/libc/posix_time.c \
 	$(COMMON_SRC_DIR)/diagnostic/logging/log_str.c
@@ -48,8 +65,9 @@ NFLAGS = -Wno-WIDTHTRUNC -Wno-WIDTHEXPAND -Wno-CASEX -Wno-CASEINCOMPLETE -Wno-CO
 DFLAGS = --converge-limit 2000 --x-assign unique --x-initial unique -DVL_DEBUG
 OFLAGS ?= $(if $(filter 1,$(ENABLE_DEBUG)),-g -O0,-O3)
 
-VFLAGS = $(strip -I$(LITEDRAM_GEN_DIR)/gateware $(NFLAGS))
-CFLAGS = $(strip -fPIC $(OFLAGS) $(INC_FLAGS))
+VFLAGS := $(NFLAGS)
+PHY_VFLAGS = $(strip -I$(DDRSIM_HDL_DIR) $(NFLAGS))
+CFLAGS = $(strip -fPIC $(OFLAGS) $(INC_FLAGS) -I$(PHY_BUILD_DIR))
 LDFLAGS = -lpthread
 
 ifeq ($(ENABLE_DEBUG),1)
@@ -58,7 +76,7 @@ endif
 
 ifeq ($(ENABLE_TRACE),1)
     VFLAGS += --trace --trace-structs
-    CFLAGS += -DENABLE_TRACE=1 -DWAVEFORM_NAME=$(WAVEFORM_NAME) -DLOG_DIR=$(LOG_DIR)
+    CFLAGS += -DENABLE_TRACE=1 -DWAVEFORM_NAME=$(WAVEFORM_NAME) -DPHY_WAVEFORM_NAME=$(PHY_WAVEFORM_NAME) -DLOG_DIR=$(LOG_DIR)
 endif
 
 ifeq ($(ENABLE_TEST),1)
@@ -66,7 +84,11 @@ ifeq ($(ENABLE_TEST),1)
     CFLAGS += -DENABLE_TEST=1
 endif
 
+VFLAGS := $(strip -I$(LITEDRAM_GEN_DIR)/gateware $(VFLAGS))
+PHY_VFLAGS := $(strip -I$(DDRSIM_HDL_DIR) $(VFLAGS))
+
 TARGET_PATH := $(BUILD_DIR)/$(TARGET)
+PHY_LIB := $(PHY_BUILD_DIR)/V$(PHY_TARGET)__ALL.a
 BUILD_FLAGS_FILE := $(BUILD_DIR)/.build_flags
 CUR_BUILD_FLAGS := TRACE=$(ENABLE_TRACE) TEST=$(ENABLE_TEST) DEBUG=$(ENABLE_DEBUG) WAVE=$(WAVEFORM_NAME)
 OLD_BUILD_FLAGS := $(shell cat $(BUILD_FLAGS_FILE) 2>/dev/null)
@@ -77,7 +99,7 @@ endif
 
 all: $(TARGET_PATH)
 
-gen: $(LITEDRAM_RTL)
+gen: $(LITEDRAM_HDL)
 
 debug trace: $(TARGET_PATH)
 	@:
@@ -86,7 +108,7 @@ test: $(TARGET_PATH)
 	@echo "Running DDR Simulation Test..."
 	@$(TARGET_PATH) -w 2>&1 | tee $(LOG_DIR)/ddr_sim_test.log
 
-$(LITEDRAM_RTL): $(LITEDRAM_YAML)
+$(LITEDRAM_HDL): $(LITEDRAM_YAML)
 	@mkdir -p $(LITEDRAM_GEN_DIR)
 	$(LITEDRAM_GEN) $(LITEDRAM_YAML) \
 		--sim \
@@ -94,21 +116,31 @@ $(LITEDRAM_RTL): $(LITEDRAM_YAML)
 		--output-dir $(LITEDRAM_GEN_DIR) \
 		--csr-csv $(LITEDRAM_GEN_DIR)/csr.csv
 
-$(TARGET_PATH): $(HDL_SOURCES) $(CPP_SOURCES)
+$(PHY_LIB): $(PHY_HDL_SOURCES)
+	$(VERILATOR) -cc -j 24 \
+		--top-module $(PHY_TOP_MODULE) \
+		$(PHY_HDL_SOURCES) \
+		--threads $(NUM_THREADS) \
+		--Mdir $(PHY_BUILD_DIR) \
+		$(PHY_VFLAGS) \
+		-CFLAGS "$(CFLAGS)" \
+		--build 2>&1 | tr -s ' '
+
+$(TARGET_PATH): $(LITEDRAM_HDL) $(PHY_LIB) $(CPP_SOURCES)
 ifneq ($(CUR_BUILD_FLAGS),$(OLD_BUILD_FLAGS))
 	@$(MAKE) clean_obj
 endif
 	$(VERILATOR) -cc --exe -j 24 \
 		--top-module $(TOP_MODULE) \
-		$(HDL_SOURCES) \
+		$(LITEDRAM_HDL) \
 		$(CPP_SOURCES) \
-		$(COSIM_CPP_SOURCES) \
+		$(PHY_LIB) \
 		$(INC_FLAGS) \
 		--threads $(NUM_THREADS) \
 		--Mdir $(BUILD_DIR) \
 		$(VFLAGS) \
 		-CFLAGS "$(CFLAGS)" \
-		-LDFLAGS "$(strip $(LDFLAGS))" \
+		-LDFLAGS "$(strip $(LDFLAGS) $(PHY_LIB))" \
 		-o $(TARGET) \
 		--build 2>&1 | tr -s ' '
 	@echo "$(CUR_BUILD_FLAGS)" > $(BUILD_FLAGS_FILE)
