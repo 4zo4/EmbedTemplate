@@ -1,5 +1,4 @@
-#ifndef SIM_DDR_PHY_TRAINING_H
-#define SIM_DDR_PHY_TRAINING_H
+#pragma once
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -44,29 +43,27 @@ typedef struct {
  * @brief Initialize PHY training state and simulated PVT/skew channel profile.
  * @param corner Simulated silicon process corner (TT, FF, or SS).
  */
-void init_ddr_phy_training(ddr_process_corner_t corner);
+void init_ddr4_phy_training(ddr_process_corner_t corner);
 
 /**
  * @brief Execute full boot calibration pipeline:
- *        1. Master Delay Line (MDL) 360-deg tap sweep
- *        2. ZQ 240-ohm SAR pull-up/pull-down calibration
- *        3. Initial 90-deg (quarter-cycle) DQS shift
- *        4. Per-Bit Deskew (PBD) across DQ0..DQ7
- *        5. 2D Eye Training (Vref DAC x DQS delay tap shmoo)
+ *  1. Master Delay Line (MDL) 360-deg tap sweep
+ *  2. ZQ 240-ohm SAR pull-up/pull-down calibration
+ *  3. Initial 90-deg (quarter-cycle) DQS shift
+ *  4. Per-Bit Deskew (PBD) across DQ0..DQ7
+ *  5. 2D Eye Training (Vref DAC x DQS delay tap shmoo)
  * @param out_telem Pointer to structure populated with calibrated results.
  * @return DDR_TRAIN_OK (0) on success, negative DDR_TRAIN_ERR_* code on failure.
  */
-int32_t start_ddr_phy_training(ddr_phy_telemetry_t *out_telem);
+int32_t start_ddr4_phy_training(ddr_phy_telemetry_t *out_telem);
 
 /**
  * @brief Periodic runtime Voltage/Temperature (VT) drift tracking tick.
  * @param temp_delta_c Temperature change in degrees Celsius relative to boot.
  * @return 1 if SDL taps were updated, 0 if within deadband, negative on error.
  */
-int32_t run_ddr_phy_vt_tracking_tick(int32_t temp_delta_c);
+int32_t run_ddr4_phy_vt_tracking_tick(int32_t temp_delta_c);
 
 #ifdef __cplusplus
 }
 #endif
-
-#endif /* SIM_DDR_PHY_TRAINING_H */

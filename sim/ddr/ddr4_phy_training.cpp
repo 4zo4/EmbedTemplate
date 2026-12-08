@@ -1,7 +1,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "ddr_phy_training.h"
+#include "ddr4_phy_training.h"
 #include "system.h" // For cdelay()
 
 // Behavioral Channel State (Models silicon PVT + PCB trace skew in Verilator)
@@ -17,7 +17,7 @@ static struct {
     uint32_t             last_vt_mdl_taps;
 } ddr_phy_env;
 
-void init_ddr_phy_training(ddr_process_corner_t corner)
+void init_ddr4_phy_training(ddr_process_corner_t corner)
 {
     std::memset(&ddr_phy_env, 0, sizeof(ddr_phy_env));
     ddr_phy_env.corner = corner;
@@ -70,7 +70,7 @@ static bool eval_channel_bit_pass(uint8_t bit, uint8_t vref, int32_t dqs_tap, ui
     return ((static_cast<int64_t>(dt) * dt * h2) + (static_cast<int64_t>(dv) * dv * w2)) <= (w2 * h2);
 }
 
-int32_t start_ddr_phy_training(ddr_phy_telemetry_t *out_telem)
+int32_t start_ddr4_phy_training(ddr_phy_telemetry_t *out_telem)
 {
     if (!out_telem)
         return -1;
@@ -194,7 +194,7 @@ int32_t start_ddr_phy_training(ddr_phy_telemetry_t *out_telem)
     return 0;
 }
 
-int32_t run_ddr_phy_vt_tracking_tick(int32_t temp_delta_c)
+int32_t run_ddr4_phy_vt_tracking_tick(int32_t temp_delta_c)
 {
     // Higher temperature slows gates -> fewer taps fit inside 1 T_CLK (~1 tap per 4C)
     int32_t live_mdl = static_cast<int32_t>(ddr_phy_env.true_mdl_360_taps) - (temp_delta_c / 4);
