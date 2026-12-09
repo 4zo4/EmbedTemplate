@@ -43,12 +43,12 @@ typedef struct {
     uint32_t ctrl;             // RW: DDR_CTRL_* triggers
     uint32_t status;           // RO: DDR_STATUS_* flags
     uint32_t config;           // RW: DDR_CONFIG_* fields
+    uint32_t dirty_bm;         // RW: DDR_DIRTY_* bitmap
     uint32_t stage_mask;       // RW: DDR_STAGE_* enable mask
     uint32_t completed_stages; // RO: Bitmask of passed stages
     uint32_t failed_stages;    // RO: Bitmask of failed stages
 
     // 0x014: PVT & Channel Impairment Injection (from FreeRTOS Thermal Sim)
-    int32_t  temp_delta_c;  // RW: Temperature delta (-40..+85 C)
     int32_t  volt_delta_mv; // RW: Voltage droop (-50..+50 mV)
     int32_t  injected_dcd;  // RW: WCK duty-cycle distortion
     uint32_t auto_vt_track; // RW: 1 = auto-run oscillator on PVT write

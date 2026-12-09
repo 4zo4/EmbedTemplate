@@ -34,6 +34,9 @@ extern "C" {
 #include "generated/sdram_phy.h"
 }
 
+#undef ENABLE_DEBUG
+#undef ENABLE_SEFETY_CHECK
+
 // Logging Macros for Simulation specific System-Level Messages
 #define LOG_SIM_CRITICAL(...) LOG_ENTITY_CRITICAL(ID_SYS(ENT_SIM), __VA_ARGS__)
 #define LOG_SIM_ERROR(...) LOG_ENTITY_ERROR(ID_SYS(ENT_SIM), __VA_ARGS__)
@@ -42,8 +45,8 @@ extern "C" {
 #define LOG_SIM_DEBUG(...) LOG_ENTITY_DEBUG(ID_SYS(ENT_SIM), __VA_ARGS__)
 
 void init_lpddr5_top();
-int  dispatch_ddr4_training(int mem_type, DdrMbox &mbox);
-int  dispatch_lpddr5_training(int mem_type, DdrMbox &mbox, uint32_t event_notify);
+int  dispatch_to_ddr4(int mem_type, DdrMbox &mbox);
+int  dispatch_to_lpddr5(int mem_type, DdrMbox &mbox, uint32_t event_notify);
 
 Vdram_sim                   *top = nullptr;
 static VerilatedVcdC        *tfp = nullptr;
@@ -473,12 +476,19 @@ static void parse_mmio_msg(MmioUserMsg &msg, DdrMbox &mbox, uint32_t &event_noti
     }
 #endif
     const uint32_t off = static_cast<uint32_t>(msg.addr);
+    const uint32_t idx = off >> 2;
     const uint32_t size = static_cast<uint32_t>(msg.size);
-
+    const uint32_t mbox_size = DDR_GET_MBOX_SIZE(mbox.config) * sizeof(uint32_t);
+#ifdef ENABLE_SEFETY_CHECK
+    if (off > mbox_size) {
+        LOG_SIM_WARNING("Out-of-bounds MMIO access at 0x%08X", msg.addr);
+    }
+#endif
     auto *mbox_ptr = reinterpret_cast<uint8_t *>(&mbox);
 
     if (msg.op == MMIO_USER_WRITE) {
-        switch (off & ~0x3U) {
+        mbox.dirty_bm |= BIT(idx);
+        switch (off) {
         case DDR_CTRL_REG:
             copy_u64(mbox_ptr + off, &msg.data, size);
             if (mbox.ctrl == DDR_CTRL_START_TRAIN) {
@@ -496,12 +506,16 @@ static void parse_mmio_msg(MmioUserMsg &msg, DdrMbox &mbox, uint32_t &event_noti
         case DDR_CONFIG_REG:
             copy_u64(mbox_ptr + off, &msg.data, size);
             event_notify |= EVT_DDR_CFG_UPDATE;
-            LOG_DDR_INFO("Config set to 0x%08x (mem_type=%u, corner=%u)", mbox.config, DDR_GET_MEM_TYPE(mbox.config), DDR_GET_PROCESS_CORNER(mbox.config));
+            LOG_DDR_INFO("Config set to 0x%08x (mem_type=%u, corner=%u, mbox.size=%u)", mbox.config, DDR_GET_MEM_TYPE(mbox.config), DDR_GET_PROCESS_CORNER(mbox.config), mbox_size);
             break;
-        default:
+        case DDR_DIRTY_REG:
+            // W1C (Write-1-to-Clear) from guest firmware if needed
+            break;
+        default: {
             // Generic write to mbox.data (e.g. stage_mask, MR overrides, etc.)
             copy_u64(mbox_ptr + off, &msg.data, size);
-            break;
+            event_notify |= EVT_DDR_DATA_UPDATE;
+        } break;
         }
         return;
     }
@@ -593,7 +607,7 @@ int main(int argc, char **argv)
                       << " data=0x" << std::hex << msg.data << std::dec << std::endl;
             std::fflush(stdout);
 #endif
-            if (msg.addr < DDR_MBOX_SIZE) {
+            if (msg.addr < MAX_DDR_MBOX_BYTE_SIZE) {
                 parse_mmio_msg(msg, mbox, event_notify);
             } else if (msg.addr >= DDR_MEM_OFFSET && msg.addr < DDR_MEM_OFFSET + DDR_MEM_SIZE) {
                 uint32_t ddr_off = static_cast<uint32_t>(msg.addr - DDR_MEM_OFFSET);
@@ -611,7 +625,7 @@ int main(int argc, char **argv)
 #endif
                 }
             } else {
-                std::cout << "[ddr_sim] WARN: Unmapped MMIO offset 0x" << std::hex << msg.addr << std::dec << std::endl;
+                LOG_SIM_WARNING("Unmapped MMIO offset 0x%08X", msg.addr);
             }
 
             sendAll(fd, &msg, sizeof(msg));
@@ -625,14 +639,17 @@ int main(int argc, char **argv)
             int mem_type = DDR_GET_MEM_TYPE(mbox.config);
             int rc = 0;
             if (mem_type == MEM_TYPE_DDR4) {
-                rc = dispatch_ddr4_training(MEM_TYPE_DDR4, mbox);
+                rc = dispatch_to_ddr4(MEM_TYPE_DDR4, mbox);
             } else if (mem_type == MEM_TYPE_LPDDR5) {
-                rc = dispatch_lpddr5_training(MEM_TYPE_LPDDR5, mbox, event_notify);
+                rc = dispatch_to_lpddr5(MEM_TYPE_LPDDR5, mbox, event_notify);
             } else {
                 LOG_SIM_ERROR("Unsupported memory type 0x%X in config=0x%08X", mem_type, mbox.config);
-                rc = -1;
+            }
+            if (rc) {
+                LOG_SIM_WARNING("Memory ops failed with rc=%d", rc);
             }
             event_notify = 0;
+            mbox.dirty_bm = 0;
         }
     }
 

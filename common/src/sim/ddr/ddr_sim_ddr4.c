@@ -10,7 +10,7 @@ int ddr4_training(uint32_t corner_profile)
     int rc = 0;
 
     // Select process corner profile & ring doorbell
-    DDR_MBOX->config = (corner_profile & DDR_PROCESS_CORNER_MASK) | DDR_CFG_MEM(MEM_TYPE_DDR4);
+    DDR_MBOX->config = (corner_profile & DDR_PROCESS_CORNER_MASK) | DDR_CFG_MEM(MEM_TYPE_DDR4 | DDR_CFG_MBOX_SIZE(sizeof(DdrMboxDdr4) / sizeof(uint32_t)));
     LOG_DDR_DEBUG("CONFIG ACK received.");
     DDR_MBOX->ctrl = DDR_CTRL_START_TRAIN;
     LOG_DDR_DEBUG("CTRL ACK received.");

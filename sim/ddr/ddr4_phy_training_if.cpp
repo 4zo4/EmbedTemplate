@@ -68,11 +68,11 @@ int ddr4_training(DdrMboxDdr4 &mbox, Vdram_sim *top)
     }
 }
 
-int dispatch_ddr4_training(int mem_type, DdrMbox &mbox)
+int dispatch_to_ddr4(int mem_type, DdrMbox &mbox)
 {
     int rc = -1;
     if (mem_type == MEM_TYPE_DDR4) {
-        rc = dispatch_training<DdrMboxDdr4>(mbox, [&](DdrMboxDdr4 &m) {
+        rc = dispatch_handler<DdrMboxDdr4>(mbox, [&](DdrMboxDdr4 &m) {
             return ddr4_training(m, top);
         });
     }

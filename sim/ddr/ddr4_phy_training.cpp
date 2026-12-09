@@ -1,6 +1,8 @@
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 
+#include "ddr_sim.h"
 #include "ddr4_phy_training.h"
 #include "system.h" // For cdelay()
 

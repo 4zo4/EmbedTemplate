@@ -1,8 +1,5 @@
 #pragma once
 
-#include <stdbool.h>
-#include <stdint.h>
-
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -16,13 +13,6 @@ extern "C" {
 #define DDR_TRAIN_ERR_ZQ_CAL (-3)
 #define DDR_TRAIN_ERR_PBD_EYE (-4)
 #define DDR_TRAIN_ERR_2D_EYE (-5)
-
-// Silicon Process Corner Profiles (Passed via Mailbox CONFIG 0x08)
-typedef enum {
-    DDR_CORNER_TT = 0, /* Typical-Typical */
-    DDR_CORNER_FF = 1, /* Fast-Fast */
-    DDR_CORNER_SS = 2  /* Slow-Slow */
-} ddr_process_corner_t;
 
 // Calibrated Telemetry Reported Back to QEMU Guest (Mailbox 0x10+)
 typedef struct {

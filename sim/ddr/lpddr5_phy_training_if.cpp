@@ -98,40 +98,76 @@ void init_lpddr5_top()
     simStepCycles(4);
 }
 
-int lpddr5_training(DdrMboxLpddr5 &mbox, ddr_sim::Lpddr5TrainingCtrl &pmu, Vlpddr5_phy *top, uint32_t event_notify)
+static constexpr uint32_t LPDDR5_DIRTY_TEMP_MASK = BIT(offsetof(DdrMboxLpddr5, config) >> 2);
+static constexpr uint32_t LPDDR5_DIRTY_VOLT_MASK = BIT(offsetof(DdrMboxLpddr5, volt_delta_mv) >> 2);
+static constexpr uint32_t LPDDR5_DIRTY_DCD_MASK = BIT(offsetof(DdrMboxLpddr5, injected_dcd) >> 2);
+static constexpr uint32_t LPDDR5_PVT_DIRTY_MASK = LPDDR5_DIRTY_TEMP_MASK | LPDDR5_DIRTY_VOLT_MASK | LPDDR5_DIRTY_DCD_MASK;
+
+int lpddr5_post_training(DdrMboxLpddr5 &mbox, ddr_sim::Lpddr5TrainingCtrl &pmu, Vlpddr5_phy *top, uint32_t event_notify)
 {
-    // 1. Handle post-training runtime control triggers (e.g. FIFO loopback)
-    if ((event_notify & EVT_DDR_CTRL_UPDATE) && !(event_notify & EVT_DDR_START_TRAIN)) {
+    if (event_notify & EVT_DDR_CTRL_UPDATE) {
         if (mbox.ctrl == DDR_CTRL_FIFO_WRITE_TRIG) {
-            pmu.WriteFifo(mbox.fifo_wr_data); // or drive DFI/FIFO pins on top
+            pmu.WriteFifo(mbox.fifo_wr_data);
             mbox.ctrl = 0U;
+            LOG_DDR_INFO("DFI/FIFO write (0x%08x)", mbox.fifo_wr_data);
             return 0;
         }
         if (mbox.ctrl == DDR_CTRL_FIFO_READ_TRIG) {
-            mbox.fifo_rd_data = pmu.ReadFifo(); // latch DQ[15:0] + DMI[17:16] + valid[31]
+            mbox.fifo_rd_data = pmu.ReadFifo();
             mbox.ctrl = 0U;
+            LOG_DDR_INFO("DFI/FIFO read (0x%08x)", mbox.fifo_rd_data);
             return 0;
         }
-        return 0;
     }
 
-    // 2. Handle runtime PVT/thermal config update (+65C oscillator tracking)
-    if ((event_notify & EVT_DDR_CFG_UPDATE) && !(event_notify & EVT_DDR_START_TRAIN)) {
-        if (mbox.status & DDR_STATUS_TRAIN_DONE) {
-            int8_t temp_c = DDR_GET_TEMP(mbox.config);
-            top->temp_delta_c = temp_c;
-            pmu.RunPeriodicTracking(); // updates cur_wck2dqi/dqo & track_wr/rd_offset
-            const auto &r = pmu.results();
-            mbox.cur_wck2dqi_cnt = static_cast<uint16_t>(top->dbg_wck2dqi_cnt);
-            mbox.cur_wck2dqo_cnt = static_cast<uint16_t>(top->dbg_wck2dqo_cnt);
-            mbox.track_wr_offset = r.track_wr_offset;
-            mbox.track_rd_offset = r.track_rd_offset;
+    const uint32_t pvt_dirty = mbox.dirty_bm & LPDDR5_PVT_DIRTY_MASK;
+
+    if (pvt_dirty && mbox.auto_vt_track) {
+        if (pvt_dirty & LPDDR5_DIRTY_TEMP_MASK) {
+            const uint8_t corner = DDR_GET_PROCESS_CORNER(mbox.config);
+            const int8_t  temp_c = DDR_GET_TEMP(mbox.config);
+            top->temp_delta_c = static_cast<int8_t>(std::clamp<int32_t>(temp_c, -40, 85));
+            const int8_t corner_volt = (corner == DDR_PROCESS_CORNER_FF) ? -10 :
+                (corner == DDR_PROCESS_CORNER_SS)                        ? 10 :
+                                                                           0;
+            top->volt_delta_mv = static_cast<int8_t>(std::clamp<int32_t>(
+                mbox.volt_delta_mv + corner_volt, -50, 50
+            ));
         }
+
+        if (pvt_dirty & LPDDR5_DIRTY_VOLT_MASK) {
+            const uint8_t corner = DDR_GET_PROCESS_CORNER(mbox.config);
+            const int8_t  corner_volt = (corner == DDR_PROCESS_CORNER_FF) ? -10 :
+                 (corner == DDR_PROCESS_CORNER_SS)                        ? 10 :
+                                                                            0;
+            top->volt_delta_mv = static_cast<int8_t>(std::clamp<int32_t>(
+                mbox.volt_delta_mv + corner_volt, -50, 50
+            ));
+        }
+
+        if (pvt_dirty & LPDDR5_DIRTY_DCD_MASK) {
+            top->injected_dcd = static_cast<int8_t>(std::clamp<int32_t>(
+                mbox.injected_dcd, -15, 15
+            ));
+        }
+
+        pmu.RunPeriodicTracking();
+        const auto &r = pmu.results();
+        mbox.cur_wck2dqi_cnt = static_cast<uint16_t>(top->dbg_wck2dqi_cnt);
+        mbox.cur_wck2dqo_cnt = static_cast<uint16_t>(top->dbg_wck2dqo_cnt);
+        mbox.track_wr_offset = r.track_wr_offset;
+        mbox.track_rd_offset = r.track_rd_offset;
+        LOG_DDR_INFO("PVT update dirty=0x%02x (temp=%dC, volt=%dmV, dcd=%d)", pvt_dirty, top->temp_delta_c, top->volt_delta_mv, top->injected_dcd);
         return 0;
     }
 
-    uint8_t corner = DDR_GET_PROCESS_CORNER(mbox.config);
+    return -1;
+}
+
+int lpddr5_training(DdrMboxLpddr5 &mbox, ddr_sim::Lpddr5TrainingCtrl &pmu, Vlpddr5_phy *top, uint32_t event_notify)
+{
     int8_t  temp_c = DDR_GET_TEMP(mbox.config);
+    uint8_t corner = DDR_GET_PROCESS_CORNER(mbox.config);
 
     // Apply corner & thermal offsets before running training sweeps
     int8_t corner_volt = (corner == DDR_PROCESS_CORNER_FF) ? -10 :
@@ -202,6 +238,18 @@ int lpddr5_training(DdrMboxLpddr5 &mbox, ddr_sim::Lpddr5TrainingCtrl &pmu, Vlpdd
         LOG_DDR_ERROR("LPDDR5 Training FAIL: failed_stages=0x%08x, dfi_init_complete=%d", r.failed_stages, (int)top->dfi_init_complete);
         return -1;
     }
+}
+
+int lpddr5_ops(DdrMboxLpddr5 &mbox, ddr_sim::Lpddr5TrainingCtrl &pmu, Vlpddr5_phy *top, uint32_t event_notify)
+{
+    LOG_DDR_DEBUG("%s: event=0x%08x dirty=0x%08x", __func__, event_notify, mbox.dirty_bm);
+    if (event_notify & EVT_DDR_START_TRAIN) {
+        return lpddr5_training(mbox, pmu, top, event_notify);
+    }
+    if (mbox.status & DDR_STATUS_TRAIN_DONE) {
+        return lpddr5_post_training(mbox, pmu, top, event_notify);
+    }
+    return 0;
 }
 
 namespace {
@@ -314,13 +362,13 @@ ddr_sim::PhyPinOps init_lpddr5_PinOps(Vlpddr5_phy *dut)
 
 } // namespace
 
-int dispatch_lpddr5_training(int mem_type, DdrMbox &mbox, uint32_t event_notify)
+int dispatch_to_lpddr5(int mem_type, DdrMbox &mbox, uint32_t event_notify)
 {
     int rc = -1;
     if (mem_type == MEM_TYPE_LPDDR5) {
         static ddr_sim::Lpddr5TrainingCtrl lpddr5_pmu{init_lpddr5_PinOps(top)};
-        rc = dispatch_training<DdrMboxLpddr5>(mbox, [&](DdrMboxLpddr5 &m) {
-            return lpddr5_training(m, lpddr5_pmu, top, event_notify);
+        rc = dispatch_handler<DdrMboxLpddr5>(mbox, [&](DdrMboxLpddr5 &m) {
+            return lpddr5_ops(m, lpddr5_pmu, top, event_notify);
         });
     }
     return rc;

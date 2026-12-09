@@ -9,13 +9,14 @@ int lpddr5_training(uint32_t corner_profile)
 {
     int rc = 0;
 
+    const uint32_t config = (corner_profile & DDR_PROCESS_CORNER_MASK) | DDR_CFG_MEM(MEM_TYPE_LPDDR5) | DDR_CFG_MBOX_SIZE(sizeof(DdrMboxLpddr5) / sizeof(uint32_t));
     // Initialize mailbox registers for LPDDR5 PHY training
     DDR_MBOX->stage_mask = DDR_STAGE_ALL;
     DDR_MBOX->auto_vt_track = 1U;
     DDR_MBOX->injected_dcd = 3;
 
     // Select process corner profile & ring doorbell
-    DDR_MBOX->config = (corner_profile & DDR_PROCESS_CORNER_MASK) | DDR_CFG_MEM(MEM_TYPE_LPDDR5);
+    DDR_MBOX->config = config;
     LOG_DDR_DEBUG("CONFIG ACK received.");
     DDR_MBOX->ctrl = DDR_CTRL_START_TRAIN;
     LOG_DDR_DEBUG("CTRL ACK received.");
@@ -60,8 +61,7 @@ int lpddr5_training(uint32_t corner_profile)
     }
 
     // Inject +65C thermal drift and verify periodic oscillator tracking
-    DDR_MBOX->config = (corner_profile & DDR_PROCESS_CORNER_MASK) |
-        DDR_CFG_MEM(MEM_TYPE_LPDDR5) | DDR_CFG_TEMP(65);
+    DDR_MBOX->config = config | DDR_CFG_TEMP(65);
     LOG_DDR_INFO("LPDDR5 VT tracking (+65C): wr_off=%d rd_off=%d", DDR_MBOX->track_wr_offset, DDR_MBOX->track_rd_offset);
 exit:
     return rc;
