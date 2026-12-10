@@ -20,7 +20,7 @@
 #include "Vdram_sim.h"           // Top-level class for sim_top.sv
 #include "Vdram_sim___024root.h" // Access to root scope (required for public signals)
 
-#include "system.h" // From LiteDram for cdelay()
+#include "system.h" // From LiteDRAM for cdelay()
 
 #define DDR_SIM_HOST
 #include "ddr_sim.h"
@@ -511,11 +511,10 @@ static void parse_mmio_msg(MmioUserMsg &msg, DdrMbox &mbox, uint32_t &event_noti
         case DDR_DIRTY_REG:
             // W1C (Write-1-to-Clear) from guest firmware if needed
             break;
-        default: {
+        default:
             // Generic write to mbox.data (e.g. stage_mask, MR overrides, etc.)
             copy_u64(mbox_ptr + off, &msg.data, size);
-            event_notify |= EVT_DDR_DATA_UPDATE;
-        } break;
+            break;
         }
         return;
     }

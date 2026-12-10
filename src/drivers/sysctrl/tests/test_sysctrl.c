@@ -35,7 +35,7 @@ int test_sysctrl_mmio(char *args)
     return (r0 == 0x12345678U && r1 == 0xCAFEBABEU) ? 0 : -1;
 }
 
-int ddr_init_and_test(uint8_t mem_type, uint32_t corner_profile);
+int init_ddr_and_test(uint8_t mem_type, uint32_t corner_profile, int16_t ambient_c);
 int test_sysctrl_ddr(char *args)
 {
     int rc = 0;
@@ -49,7 +49,7 @@ int test_sysctrl_ddr(char *args)
     for (uint32_t i = 0; i < sizeof(mem_types) / sizeof(mem_types[0]); i++) {
         for (uint32_t j = 0; j < sizeof(profile) / sizeof(profile[0]); j++) {
             LOG_SYSCTRL_TEST_INFO("[DDR] Configuring %s(%u) profile %s(%u) and kicking training...", mem_names[i], mem_types[i], profile_names[j], profile[j]);
-            int ret = ddr_init_and_test(mem_types[i], profile[j]); // Test each corner profile
+            int ret = init_ddr_and_test(mem_types[i], profile[j], 20); // Test each corner profile at 20°C
             if (ret != 0) {
                 rc = ret;
                 LOG_SYSCTRL_TEST_ERROR("[DDR] DRAM initialization and test failed for %s(%u) profile=%s(%u) with rc=%d", mem_names[i], mem_types[i], profile_names[j], profile[j], ret);

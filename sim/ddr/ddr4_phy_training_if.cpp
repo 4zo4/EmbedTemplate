@@ -26,9 +26,9 @@ extern Vdram_sim *top; // Pointer to the top-level Verilator simulation module (
 int ddr4_training(DdrMboxDdr4 &mbox, Vdram_sim *top)
 {
     uint8_t corner = DDR_GET_PROCESS_CORNER(mbox.config);
-    int8_t  temp_c = DDR_GET_TEMP(mbox.config);
+    int16_t temp_c = DDR_GET_TEMP(mbox.config);
 
-    LOG_DDR_INFO("Running DDR4 3-stage PHY training (corner=0x%02x, temp=%dC)...", corner, temp_c);
+    LOG_DDR_INFO("Running DDR4 3-stage PHY training (corner=0x%02x, temp=%d°C)...", corner, temp_c);
     LOG_DDR_INFO("[Stage 1/3] Running DDR4 PHY analog training (MDL/ZQ/PBD/2D Eye)...");
     init_ddr4_phy_training(static_cast<ddr_process_corner_t>(corner));
     ddr_phy_telemetry_t telem{};

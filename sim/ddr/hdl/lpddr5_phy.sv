@@ -66,7 +66,7 @@ module lpddr5_phy
   // ---------------------------------------------------------------------------
   input  logic [15:0][3:0] chan_wr_skew,    // Board/package TX bit skew
   input  logic [15:0][3:0] chan_rd_skew,    // Board/package RX bit skew
-  input  logic signed [7:0] temp_delta_c,   // Temperature offset (-40..+85C)
+  input  logic signed [15:0] temp_c,        // Junction temperature (-45..+215C)
   input  logic signed [7:0] volt_delta_mv,  // Voltage droop (-50..+50mV)
   input  logic signed [4:0] injected_dcd,   // WCK duty-cycle distortion
 
@@ -211,7 +211,7 @@ module lpddr5_phy
     .wck_phase_tap    (phy_wck_tap),
     .dq_tx_phase_tap  (phy_dq_tx_tap),
     .bit_skew_taps    (net_tx_skew),
-    .temp_delta_c     (temp_delta_c),
+    .temp_c           (temp_c),
     .volt_delta_mv    (volt_delta_mv),
     .injected_dcd     (injected_dcd),
 
@@ -241,8 +241,10 @@ module lpddr5_phy
   // Gate window passes when phy_rdqs_gate_tap is aligned within [22..42] (center 32)
   assign rdqs_gate_locked = (phy_rdqs_gate_tap >= 7'd22) && (phy_rdqs_gate_tap <= 7'd42);
 
+  int signed temp_delta_c;
   int signed ideal_rd_tap;
   int signed ideal_rx_vref;
+  assign temp_delta_c  = int'(temp_c) - 32'sd25;
   assign ideal_rd_tap  = 32 - (int'(temp_delta_c) / 16);
   assign ideal_rx_vref = 64 + (int'(volt_delta_mv) / 4);
 

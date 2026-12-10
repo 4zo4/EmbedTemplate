@@ -21,6 +21,13 @@ extern "C" {
 #include "generated/sdram_phy.h"
 }
 
+#define DDR_TEMP_MIN_C (-50)
+#define DDR_TEMP_MAX_C (215)
+#define DDR_VOLT_MIN_MV (-50)
+#define DDR_VOLT_MAX_MV (50)
+#define DDR_DCD_MIN (-15)
+#define DDR_DCD_MAX (15)
+
 std::string get_vcd_path(const char *waveform_name = STR(WAVEFORM_NAME));
 
 static Vlpddr5_phy   *top = nullptr; // Pointer to the top-level Verilator (Vlpddr5_phy) simulation module
@@ -45,6 +52,11 @@ static void simStepCycles(uint32_t cycles)
         top->clk = 1;
         topEval();
     }
+}
+
+static inline int16_t clamp_i16(int32_t val, int32_t lo, int32_t hi)
+{
+    return static_cast<int16_t>(std::clamp<int32_t>(val, lo, hi));
 }
 
 static inline void setNibble64(QData &reg, uint8_t idx, uint8_t val)
@@ -120,13 +132,16 @@ int lpddr5_post_training(DdrMboxLpddr5 &mbox, ddr_sim::Lpddr5TrainingCtrl &pmu, 
         }
     }
 
-    const uint32_t pvt_dirty = mbox.dirty_bm & LPDDR5_PVT_DIRTY_MASK;
+    const bool pvt_commit =
+        ((event_notify & EVT_DDR_CFG_UPDATE) && mbox.auto_vt_track) ||
+        ((event_notify & EVT_DDR_CTRL_UPDATE) && (mbox.ctrl & DDR_CTRL_RUN_PERIODIC_TRACK));
 
-    if (pvt_dirty && mbox.auto_vt_track) {
+    if (pvt_commit) {
+        const uint32_t pvt_dirty = mbox.dirty_bm & LPDDR5_PVT_DIRTY_MASK;
         if (pvt_dirty & LPDDR5_DIRTY_TEMP_MASK) {
             const uint8_t corner = DDR_GET_PROCESS_CORNER(mbox.config);
-            const int8_t  temp_c = DDR_GET_TEMP(mbox.config);
-            top->temp_delta_c = static_cast<int8_t>(std::clamp<int32_t>(temp_c, -40, 85));
+            const int16_t temp_c = DDR_GET_TEMP(mbox.config);
+            top->temp_c = clamp_i16(temp_c, DDR_TEMP_MIN_C, DDR_TEMP_MAX_C);
             const int8_t corner_volt = (corner == DDR_PROCESS_CORNER_FF) ? -10 :
                 (corner == DDR_PROCESS_CORNER_SS)                        ? 10 :
                                                                            0;
@@ -151,13 +166,21 @@ int lpddr5_post_training(DdrMboxLpddr5 &mbox, ddr_sim::Lpddr5TrainingCtrl &pmu, 
             ));
         }
 
+        if (mbox.ctrl & DDR_CTRL_RUN_PERIODIC_TRACK)
+            mbox.ctrl &= ~DDR_CTRL_RUN_PERIODIC_TRACK;
+
         pmu.RunPeriodicTracking();
         const auto &r = pmu.results();
         mbox.cur_wck2dqi_cnt = static_cast<uint16_t>(top->dbg_wck2dqi_cnt);
         mbox.cur_wck2dqo_cnt = static_cast<uint16_t>(top->dbg_wck2dqo_cnt);
         mbox.track_wr_offset = r.track_wr_offset;
         mbox.track_rd_offset = r.track_rd_offset;
-        LOG_DDR_INFO("PVT update dirty=0x%02x (temp=%dC, volt=%dmV, dcd=%d)", pvt_dirty, top->temp_delta_c, top->volt_delta_mv, top->injected_dcd);
+        // clang-format off
+        LOG_DDR_INFO("PVT update dirty=0x%02x (temp=%d°C volt=%dmV, dcd=%d)", pvt_dirty,
+                     static_cast<int16_t>(top->temp_c),
+                     static_cast<int8_t>(top->volt_delta_mv),
+                     static_cast<int8_t>(top->injected_dcd));
+        // clang-format on
         return 0;
     }
 
@@ -166,14 +189,14 @@ int lpddr5_post_training(DdrMboxLpddr5 &mbox, ddr_sim::Lpddr5TrainingCtrl &pmu, 
 
 int lpddr5_training(DdrMboxLpddr5 &mbox, ddr_sim::Lpddr5TrainingCtrl &pmu, Vlpddr5_phy *top, uint32_t event_notify)
 {
-    int8_t  temp_c = DDR_GET_TEMP(mbox.config);
+    int16_t temp_c = DDR_GET_TEMP(mbox.config);
     uint8_t corner = DDR_GET_PROCESS_CORNER(mbox.config);
 
     // Apply corner & thermal offsets before running training sweeps
     int8_t corner_volt = (corner == DDR_PROCESS_CORNER_FF) ? -10 :
         (corner == DDR_PROCESS_CORNER_SS)                  ? 10 :
                                                              0;
-    top->temp_delta_c = temp_c;
+    top->temp_c = temp_c;
     top->volt_delta_mv = static_cast<int8_t>(std::clamp<int32_t>(
         mbox.volt_delta_mv + corner_volt, -50, 50
     ));
@@ -182,7 +205,7 @@ int lpddr5_training(DdrMboxLpddr5 &mbox, ddr_sim::Lpddr5TrainingCtrl &pmu, Vlpdd
     ));
 
     uint32_t mask = (mbox.stage_mask != 0U) ? mbox.stage_mask : DDR_STAGE_ALL;
-    LOG_DDR_INFO("Running LPDDR5 6-stage PHY training (corner=0x%02x, temp=%dC, mask=0x%02x)...", corner, temp_c, mask);
+    LOG_DDR_INFO("Running LPDDR5 6-stage PHY training (corner=0x%02x, temp=%d°C, mask=0x%02x)...", corner, temp_c, mask);
 
     bool        ok = pmu.RunTraining(mask);
     const auto &r = pmu.results();
@@ -231,7 +254,12 @@ int lpddr5_training(DdrMboxLpddr5 &mbox, ddr_sim::Lpddr5TrainingCtrl &pmu, Vlpdd
             status |= DDR_STATUS_RDQS_GATE_LOCKED;
         mbox.status = status;
 
-        LOG_DDR_INFO("LPDDR5 Training PASS: CA=%ux%u RD=%ux%u WR0=%ux%u WR1=%ux%u WCK=%u", r.ca_eye.eye_width, r.ca_eye.eye_height, r.rd_eye.eye_width, r.rd_eye.eye_height, r.wr_eye_byte0.eye_width, r.wr_eye_byte0.eye_height, r.wr_eye_byte1.eye_width, r.wr_eye_byte1.eye_height, r.wck_center_tap);
+        // clang-format off
+        LOG_DDR_INFO("LPDDR5 Training PASS: CA=%ux%u RD=%ux%u WR0=%ux%u WR1=%ux%u WCK=%u",
+                    r.ca_eye.eye_width, r.ca_eye.eye_height, r.rd_eye.eye_width, r.rd_eye.eye_height,
+                    r.wr_eye_byte0.eye_width, r.wr_eye_byte0.eye_height, r.wr_eye_byte1.eye_width,
+                    r.wr_eye_byte1.eye_height, r.wck_center_tap);
+        // clang-format on
         return 0;
     } else {
         mbox.status = DDR_STATUS_TRAIN_ERR;

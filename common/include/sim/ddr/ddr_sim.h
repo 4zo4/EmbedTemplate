@@ -65,19 +65,10 @@ typedef struct {
 #define DDR_STATUS_BUSY (1U << 0)       /* 0x01: Command execution in progress */
 #define DDR_STATUS_TRAIN_DONE (1U << 1) /* 0x02: PHY trained & AXI data plane active */
 #define DDR_STATUS_TRAIN_ERR (1U << 2)  /* 0x04: Training or JEDEC init failed */
-/*
- * DDR Mailbox Configuration Fields (DDR_CONFIG_REG @ +0x08)
- *   Bits [1:0]   : Process corner profile (1=TT, 2=FF, 3=SS)
- *   Bits [3:2]   : Reserved
- *   Bits [7:4]   : DDR memory type (0..15: 1=DDR4, 2=LPDDR5, ...)
- *   Bits [15:8]  : Signed temperature delta in deg C (-128..+127)
- *   Bits [24:16] : Active mailbox size in 32-bit words (4..256, 0 = default MAX_MBOX_SIZE)
- *   Bits [31:25] : Reserved
- */
+
 #define DDR_PROCESS_CORNER_TT (0x01U)
 #define DDR_PROCESS_CORNER_FF (0x02U)
 #define DDR_PROCESS_CORNER_SS (0x03U)
-#define DDR_PROCESS_CORNER_MASK (0x03U)
 // Silicon Process Corner Profiles (Passed via Mailbox CONFIG 0x08)
 typedef enum {
     DDR_CORNER_TT = DDR_PROCESS_CORNER_TT, /* Typical-Typical */
@@ -85,24 +76,47 @@ typedef enum {
     DDR_CORNER_SS = DDR_PROCESS_CORNER_SS, /* Slow-Slow */
 } ddr_process_corner_t;
 
-#define DDR_GET_PROCESS_CORNER(cfg) ((uint32_t)(cfg) & DDR_PROCESS_CORNER_MASK)
-#define DDR_GET_MEM_TYPE(cfg) \
-    (((uint32_t)(cfg) & DDR_CFG_MEM_TYPE_MASK) >> DDR_CFG_MEM_TYPE_SHIFT)
-#define DDR_GET_TEMP(cfg) \
-    (((int32_t)(cfg) & DDR_CFG_TEMP_MASK) >> DDR_CFG_TEMP_SHIFT)
-#define DDR_GET_MBOX_SIZE(cfg) (((uint32_t)(cfg) & DDR_CFG_MBOX_WORDS_MASK) >> DDR_CFG_MBOX_WORDS_SHIFT)
+// Helper bitfield macros
+#define DDR_FIELD_MASK(msb, lsb) (((0xFFFFFFFFU >> (31U - ((msb) - (lsb))))) << (lsb))
+#define DDR_FIELD_GET(msb, lsb, reg) (((uint32_t)(reg) & DDR_FIELD_MASK(msb, lsb)) >> (lsb))
+#define DDR_FIELD_SET(msb, lsb, val) (((uint32_t)(val) << (lsb)) & DDR_FIELD_MASK(msb, lsb))
+#define DDR_FIELD_GET_SIGNED(msb, lsb, reg) ((int32_t)(DDR_FIELD_GET(msb, lsb, reg) ^ (1U << ((msb) - (lsb)))) - (int32_t)(1U << ((msb) - (lsb))))
+/*
+ * DDR Mailbox Configuration Fields (DDR_CONFIG_REG @ +0x08)
+ *   Bits [1:0]   : Process corner profile (1=TT, 2=FF, 3=SS)
+ *   Bits [3:2]   : Reserved
+ *   Bits [7:4]   : DDR memory type (0..15: 1=DDR4, 2=LPDDR5, ...)
+ *   Bits [17:8]  : Signed temperature in deg C (10-bit: -512..+511 C)
+ *   Bits [26:18] : Active mailbox size in 32-bit words (9-bit: 1..256, 0 = default MAX_MBOX_SIZE)
+ *   Bits [31:27] : Reserved
+ */
 
-#define DDR_CFG_MEM_TYPE_SHIFT (4U)
-#define DDR_CFG_MEM_TYPE_MASK (0x0FU << DDR_CFG_MEM_TYPE_SHIFT)
-#define DDR_CFG_MEM(mem_type) (((uint32_t)(mem_type) << DDR_CFG_MEM_TYPE_SHIFT) & DDR_CFG_MEM_TYPE_MASK)
+// DDR Mailbox Configuration Field Ranges (MSB, LSB)
+#define DDR_CFG_CORNER_MSB (1U)
+#define DDR_CFG_CORNER_LSB (0U)
+#define DDR_CFG_MEM_TYPE_MSB (7U)
+#define DDR_CFG_MEM_TYPE_LSB (4U)
+#define DDR_CFG_TEMP_MSB (17U)
+#define DDR_CFG_TEMP_LSB (8U)
+#define DDR_CFG_MBOX_SIZE_MSB (26U)
+#define DDR_CFG_MBOX_SIZE_LSB (18U)
 
-#define DDR_CFG_TEMP_SHIFT (8U)
-#define DDR_CFG_TEMP_MASK (0xFFU << DDR_CFG_TEMP_SHIFT)
-#define DDR_CFG_TEMP(temp_c) (((uint32_t)((uint8_t)(int8_t)(temp_c)) << DDR_CFG_TEMP_SHIFT) & DDR_CFG_TEMP_MASK)
+#define DDR_PROCESS_CORNER_MASK DDR_FIELD_MASK(DDR_CFG_CORNER_MSB, DDR_CFG_CORNER_LSB)
+#define DDR_MEM_TYPE_MASK DDR_FIELD_MASK(DDR_CFG_MEM_TYPE_MSB, DDR_CFG_MEM_TYPE_LSB)
+#define DDR_TEMP_MASK DDR_FIELD_MASK(DDR_CFG_TEMP_MSB, DDR_CFG_TEMP_LSB)
+#define DDR_MBOX_SIZE_MASK DDR_FIELD_MASK(DDR_CFG_MBOX_SIZE_MSB, DDR_CFG_MBOX_SIZE_LSB)
 
-#define DDR_CFG_MBOX_WORDS_SHIFT (16U)
-#define DDR_CFG_MBOX_WORDS_MASK (0x1FFU << DDR_CFG_MBOX_WORDS_SHIFT)
-#define DDR_CFG_MBOX_SIZE(n) (((uint32_t)(n) << DDR_CFG_MBOX_WORDS_SHIFT) & DDR_CFG_MBOX_WORDS_MASK)
+#define DDR_CFG_PROCESS_CORNER(corner) DDR_FIELD_SET(DDR_CFG_CORNER_MSB, DDR_CFG_CORNER_LSB, (corner))
+#define DDR_GET_PROCESS_CORNER(cfg) DDR_FIELD_GET(DDR_CFG_CORNER_MSB, DDR_CFG_CORNER_LSB, (cfg))
+
+#define DDR_CFG_MEM(mem_type) DDR_FIELD_SET(DDR_CFG_MEM_TYPE_MSB, DDR_CFG_MEM_TYPE_LSB, (mem_type))
+#define DDR_GET_MEM_TYPE(cfg) DDR_FIELD_GET(DDR_CFG_MEM_TYPE_MSB, DDR_CFG_MEM_TYPE_LSB, (cfg))
+
+#define DDR_CFG_TEMP(temp_c) DDR_FIELD_SET(DDR_CFG_TEMP_MSB, DDR_CFG_TEMP_LSB, (int32_t)(temp_c))
+#define DDR_GET_TEMP(cfg) DDR_FIELD_GET_SIGNED(DDR_CFG_TEMP_MSB, DDR_CFG_TEMP_LSB, (cfg))
+
+#define DDR_CFG_MBOX_SIZE(size_w) DDR_FIELD_SET(DDR_CFG_MBOX_SIZE_MSB, DDR_CFG_MBOX_SIZE_LSB, (size_w))
+#define DDR_GET_MBOX_SIZE(cfg) DDR_FIELD_GET(DDR_CFG_MBOX_SIZE_MSB, DDR_CFG_MBOX_SIZE_LSB, (cfg))
 
 #define POLLS_TIMEOUT 1000000U // Timeout for mailbox polling loops (1M polls)
 

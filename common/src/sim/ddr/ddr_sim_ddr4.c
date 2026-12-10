@@ -5,12 +5,16 @@
 #include "log.h"
 #include "log_marker.h"
 
-int ddr4_training(uint32_t corner_profile)
+/*
+ * Note that writes to DDR_CTRL_REG and DDR_CONFIG_REG are trigger events (see sim/ddr/ddr_cosim.cpp)
+ */
+int ddr4_training(uint32_t corner_profile, int16_t ambient_c)
 {
     int rc = 0;
 
+    const uint32_t config = DDR_CFG_PROCESS_CORNER(corner_profile) | DDR_CFG_MEM(MEM_TYPE_DDR4 | DDR_CFG_MBOX_SIZE(sizeof(DdrMboxDdr4) / sizeof(uint32_t)));
     // Select process corner profile & ring doorbell
-    DDR_MBOX->config = (corner_profile & DDR_PROCESS_CORNER_MASK) | DDR_CFG_MEM(MEM_TYPE_DDR4 | DDR_CFG_MBOX_SIZE(sizeof(DdrMboxDdr4) / sizeof(uint32_t)));
+    DDR_MBOX->config = config | DDR_CFG_TEMP(ambient_c);
     LOG_DDR_DEBUG("CONFIG ACK received.");
     DDR_MBOX->ctrl = DDR_CTRL_START_TRAIN;
     LOG_DDR_DEBUG("CTRL ACK received.");
@@ -26,13 +30,13 @@ int ddr4_training(uint32_t corner_profile)
         }
     } while (((status & DDR_STATUS_BUSY) != 0U) && (polls < POLLS_TIMEOUT));
 
-    LOG_DDR_DEBUG("Poll finished after %lu reads (status=0x%08lx)", (unsigned long)polls, (unsigned long)status);
-
     if (polls >= POLLS_TIMEOUT) {
         rc = -1;
         LOG_DDR_ERROR("Timeout waiting for DRAM training");
         goto exit;
     }
+
+    LOG_DDR_DEBUG("Poll finished after %lu reads (status=0x%08lx)", (unsigned long)polls, (unsigned long)status);
 
     if (((status & DDR_STATUS_TRAIN_ERR) != 0U) ||
         ((status & DDR_STATUS_TRAIN_DONE) == 0U)) {

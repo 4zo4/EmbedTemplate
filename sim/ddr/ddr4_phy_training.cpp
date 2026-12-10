@@ -4,7 +4,7 @@
 
 #include "ddr_sim.h"
 #include "ddr4_phy_training.h"
-#include "system.h" // For cdelay()
+#include "system.h" // From LiteDRAM for cdelay()
 
 // Behavioral Channel State (Models silicon PVT + PCB trace skew in Verilator)
 static struct {

@@ -1,5 +1,6 @@
 set(COMMON_INC_DIR "${CMAKE_SOURCE_DIR}/common/include")
 set(DRIVERS_INC_DIR "${CMAKE_SOURCE_DIR}/src/drivers/include")
+set(DDRSIM_INC_DIR ${COMMON_INC_DIR}/sim/ddr)
 set(FREERTOS_DIR "${CMAKE_SOURCE_DIR}/third_party/os/freertos")
 set(STARTUP_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/init_hw.c)
 
@@ -106,6 +107,7 @@ target_include_directories(runner PRIVATE
     ${COMMON_INC_DIR}/arch
     ${COMMON_INC_DIR}/diagnostic/logging
     # Drivers / Hardware
+    ${DDRSIM_INC_DIR}
     ${DRIVERS_INC_DIR}
     ${DRIVERS_INC_DIR}/regs
     # TF-A libc

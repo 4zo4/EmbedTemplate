@@ -31,6 +31,7 @@
 #include "semphr.h"
 #include "task.h"
 
+#include "ddr_sim.h"
 #include "event.h"
 #include "gpio_demo_regs.h"
 #include "gpio.h"
@@ -158,6 +159,9 @@ typedef struct temp_reg_cfg_s {
 
 // prototypes without include file
 
+int  init_ddr_and_test(uint8_t mem_type, uint32_t corner_profile, int16_t ambient_c);
+void lpddr5_notify_pvt_update(int32_t temp_c, int32_t volt_droop_mv);
+
 // Mock alarm interrupt and periodic temperature update signal from the hardware simulator to the temperature regulation
 // vGPIOControlTask for FreeRTOS posix port.
 void init_mock_interrupts(void);
@@ -237,6 +241,7 @@ void sim_start(void)
         vTaskResume(xCtrlHandle);
         vTaskResume(xHwHandle);
         suspended &= ~SIM_SUSPENDED;
+        init_ddr_and_test(MEM_TYPE_LPDDR5, DDR_PROCESS_CORNER_FF, sim_ctx.phy.ambient_temp_mC / 1000);
     }
 }
 
@@ -561,6 +566,8 @@ int get_sim_cfg(int len, stream_t *cfg, int what)
     return -1;
 }
 
+static int16_t last_ddr_temp = INT16_MIN;
+
 static void run_temperature_regulation(volatile gpio_ctrl_t *gpio)
 {
     uint8_t raw = gpio_get_all_in_pins(gpio);
@@ -568,6 +575,13 @@ static void run_temperature_regulation(volatile gpio_ctrl_t *gpio)
 
     if (temp > sim_ctx.reg.max_temp)
         sim_ctx.reg.max_temp = temp;
+
+    if (temp != last_ddr_temp) {
+        last_ddr_temp = temp;
+        // model ~0.4 mV supply droop per degree above 25°C
+        int32_t droop_mv = (sim_ctx.reg.status.bits.is_heating && (temp > 25)) ? (-((temp - 25) * 4) / 10) : 0;
+        lpddr5_notify_pvt_update(temp, droop_mv);
+    }
 
     if ((sim_ctx.reg.time_window++ & (128 - 1)) == 0) {
         LOG_SIM_INFO("Temp: %d°C | Target: %u°C | Max: %d°C", temp, sim_cfg.ctrl.temp_target, sim_ctx.reg.max_temp);
@@ -785,6 +799,7 @@ void vGPIOControlTask(void *pvParameters)
     // Set log levels for simulation and gpio
     log_set_level(DOMAIN_SYS, ENTITY_SIM, LOG_LEVEL_INFO);
     log_set_level(DOMAIN_DEV, ENTITY_GPIO, LOG_LEVEL_INFO);
+    log_set_level(DOMAIN_SYS, ENTITY_DDR, LOG_LEVEL_INFO);
 
     // Initialize the GPIO Controller to a known safe state
     gpio_init_controller(gpio);

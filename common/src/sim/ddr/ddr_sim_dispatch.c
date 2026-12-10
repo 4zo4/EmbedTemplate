@@ -5,23 +5,23 @@
 #include "log.h"
 #include "log_marker.h"
 
-int ddr4_training(uint32_t corner_profile);
-int lpddr5_training(uint32_t corner_profile);
+int ddr4_training(uint32_t corner_profile, int16_t ambient_c);
+int lpddr5_training(uint32_t corner_profile, int16_t ambient_c);
 
-int ddr_init_and_test(uint8_t mem_type, uint32_t corner_profile)
+int init_ddr_and_test(uint8_t mem_type, uint32_t corner_profile, int16_t ambient_c)
 {
     int rc = 0;
 
     switch (mem_type) {
     case MEM_TYPE_DDR4:
-        rc = ddr4_training(corner_profile);
+        rc = ddr4_training(corner_profile, ambient_c);
         if (rc != 0) {
             LOG_DDR_ERROR("DDR4 Control Test failed for corner profile=%u with rc=%d", corner_profile, rc);
             return rc;
         }
         break;
     case MEM_TYPE_LPDDR5:
-        rc = lpddr5_training(corner_profile);
+        rc = lpddr5_training(corner_profile, ambient_c);
         if (rc != 0) {
             LOG_DDR_ERROR("LPDDR5 Control Test failed for corner profile=%u with rc=%d", corner_profile, rc);
             return rc;

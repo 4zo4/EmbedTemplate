@@ -51,7 +51,7 @@ module lpddr5_dram_model
   input  logic [6:0]  wck_phase_tap,       // Current PHY WCK delay tap
   input  logic [6:0]  dq_tx_phase_tap,     // Current PHY Write DQ delay tap
   input  logic [15:0][3:0] bit_skew_taps,  // Per-bit static skew (0..15 taps)
-  input  logic signed [7:0] temp_delta_c,  // Simulated temperature drift (-40..+85C)
+  input  logic signed [15:0] temp_c,       // Junction temperature (-45..+215C)
   input  logic signed [7:0] volt_delta_mv, // Simulated voltage droop (-50..+50mV)
   input  logic signed [4:0] injected_dcd,  // Injected WCK duty-cycle distortion
 
@@ -150,9 +150,8 @@ module lpddr5_dram_model
     .mr42 (mr42), .mr46 (mr46), .mr57 (mr57)
   );
 
-  assign hw_tuf_set            = (temp_delta_c > 8'sd40);
   assign hw_zquf_set           = 1'b0;
-  assign hw_refresh_multiplier = (temp_delta_c > 8'sd40) ? 5'd2 : 5'd4;
+  assign hw_refresh_multiplier = rm_comb;
   assign hw_rdqstfs            = 1'b0;
   assign hw_rfm_req            = 1'b0;
   assign hw_ppr_res_banks      = 8'hFF;
@@ -267,12 +266,14 @@ module lpddr5_dram_model
   logic [2:0]  rd_ptr;
 
   // Target ideal centers (shifted slightly by temperature drift)
+  int signed temp_delta_c;
   int signed ideal_wr_tap;
   int signed ideal_vref_l;
   int signed ideal_vref_u;
   int signed dfe_bonus_l;
   int signed dfe_bonus_u;
 
+  assign temp_delta_c = int'(temp_c) - 32'sd25;
   assign ideal_wr_tap = 32 + (int'(temp_delta_c) / 16);
   assign ideal_vref_l = 64 + (int'(volt_delta_mv) / 4);
   assign ideal_vref_u = 62 + (int'(volt_delta_mv) / 4);
@@ -404,5 +405,35 @@ module lpddr5_dram_model
       end
     end
   end
+
+function automatic logic [4:0] temp_to_mr4_rm(input int signed temp_c);
+  if      (temp_c <  -40) return 5'b00000; // Low temperature operating limit exceeded
+  else if (temp_c <= -10) return 5'b00001; // 8x
+  else if (temp_c <=  10) return 5'b00010; // 6x
+  else if (temp_c <=  30) return 5'b00011; // 4x (nominal ~25°C)
+  else if (temp_c <=  50) return 5'b00101; // 2.5x
+  else if (temp_c <=  70) return 5'b00111; // 1.7x
+  else if (temp_c <=  80) return 5'b01000; // 1.3x
+  else if (temp_c <=  85) return 5'b01001; // 1x (85°C reference per MR4 definition Note 1)
+  else if (temp_c <=  95) return 5'b01010; // 0.7x (>85°C)
+  else if (temp_c <= 105) return 5'b01011; // 0.5x
+  else if (temp_c <= 115) return 5'b01101; // 0.25x, with de-rating (MR4 definition Note 2)
+  else if (temp_c <= 125) return 5'b01111; // 0.125x, with de-rating (MR4 definition Note 2)
+  else                    return 5'b11111; // High temperature operating limit exceeded (>125°C)
+endfunction
+
+logic [4:0]  rm_comb;
+logic [4:0]  rm_prev;
+
+assign rm_comb = temp_to_mr4_rm(int'(temp_c));
+always_ff @(posedge clk or negedge rst_n) begin
+  if (!rst_n) begin
+    rm_prev    <= 5'b00011; // 4x at 25C
+    hw_tuf_set <= 1'b0;
+  end else begin
+    hw_tuf_set <= (rm_comb != rm_prev);
+    rm_prev    <= rm_comb;
+  end
+end
 
 endmodule : lpddr5_dram_model
