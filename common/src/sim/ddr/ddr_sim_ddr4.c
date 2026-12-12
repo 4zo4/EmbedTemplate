@@ -8,22 +8,22 @@
 /*
  * Note that writes to DDR_CTRL_REG and DDR_CONFIG_REG are trigger events (see sim/ddr/ddr_cosim.cpp)
  */
-int ddr4_training(uint32_t corner_profile, int16_t ambient_c)
+int ddr4_training(int ch, uint32_t corner_profile, int16_t ambient_c)
 {
     int rc = 0;
 
-    const uint32_t config = DDR_CFG_PROCESS_CORNER(corner_profile) | DDR_CFG_MEM(MEM_TYPE_DDR4 | DDR_CFG_MBOX_SIZE(sizeof(DdrMboxDdr4) / sizeof(uint32_t)));
+    const uint32_t config = DDR_CFG_PROCESS_CORNER(corner_profile) | DDR_CFG_MEM(MEM_TYPE_DDR4);
     // Select process corner profile & ring doorbell
-    DDR_MBOX->config = config | DDR_CFG_TEMP(ambient_c);
+    DDR_MBOX[ch].config = config | DDR_CFG_TEMP(ambient_c);
     LOG_DDR_DEBUG("CONFIG ACK received.");
-    DDR_MBOX->ctrl = DDR_CTRL_START_TRAIN;
+    DDR_MBOX[ch].ctrl = DDR_CTRL_START_TRAIN;
     LOG_DDR_DEBUG("CTRL ACK received.");
 
     // Poll STATUS until BUSY clears (with timeout safeguard)
     uint32_t status = 0;
     uint32_t polls = 0;
     do {
-        status = DDR_MBOX->status;
+        status = DDR_MBOX[ch].status;
         polls++;
         if (polls == 1U) {
             LOG_DDR_DEBUG("First STATUS read = 0x%08lx", (unsigned long)status);
@@ -46,10 +46,10 @@ int ddr4_training(uint32_t corner_profile, int16_t ambient_c)
     }
 
     // Read calibrated telemetry
-    uint32_t mdl_taps = DDR_MBOX->telem[TELEM_MDL];
-    uint32_t vref_dqs = DDR_MBOX->telem[TELEM_VREF_DQS];
-    uint32_t zq_codes = DDR_MBOX->telem[TELEM_ZQ];
-    uint32_t eye_info = DDR_MBOX->telem[TELEM_EYE];
+    uint32_t mdl_taps = DDR_MBOX[ch].telem[TELEM_MDL];
+    uint32_t vref_dqs = DDR_MBOX[ch].telem[TELEM_VREF_DQS];
+    uint32_t zq_codes = DDR_MBOX[ch].telem[TELEM_ZQ];
+    uint32_t eye_info = DDR_MBOX[ch].telem[TELEM_EYE];
 
     LOG_DDR_INFO("DRAM Training Done: MDL=%lu taps, Vref=%lu, DQS_tap=%lu, "
                  "ZQ_PU=%lu, ZQ_PD=%lu, Eye=%lux%lu",
