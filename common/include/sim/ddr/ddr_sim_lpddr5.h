@@ -84,7 +84,7 @@ typedef struct {
 } DdrMboxLpddr5;
 
 static_assert(sizeof(DdrMboxLpddr5) % 8 == 0, "DDR LPDDR5 mailbox must be 8-byte aligned");
-static_assert(sizeof(DdrMboxLpddr5) <= sizeof(DdrMbox), "DDR LPDDR5 mailbox struct size mismatch");
+static_assert(sizeof(DdrMboxLpddr5) == sizeof(DdrMbox), "DDR LPDDR5 mailbox struct size mismatch");
 
 #ifndef DDR_SIM_HOST
 #define DDR_MBOX ((volatile DdrMboxLpddr5 *)DDR_MBOX_BASE)

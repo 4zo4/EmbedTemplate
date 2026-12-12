@@ -29,9 +29,10 @@ typedef struct {
     uint32_t config;                // Configuration Register (DDR_CONFIG_REG @ +0x08)
     uint32_t dirty_bm;              // Dirty Bitmask Register (DDR_DIRTY_REG @ +0x0C)
     uint32_t telem[DDR_TELEM_SIZE]; // 32-bit telemetry words (MDL/VREF_DQS/ZQ/EYE)
+    uint32_t pad[DDR_DATA_SIZE - DDR_TELEM_SIZE];
 } DdrMboxDdr4;
 
-static_assert(sizeof(DdrMboxDdr4) <= sizeof(DdrMbox), "DDR DDR4 mailbox struct size mismatch");
+static_assert(sizeof(DdrMboxDdr4) == sizeof(DdrMbox), "DDR DDR4 mailbox struct size mismatch");
 
 // QEMU Guest Firmware MMIO Accessors
 #ifndef DDR_SIM_HOST
