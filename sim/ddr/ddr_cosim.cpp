@@ -34,8 +34,34 @@ extern "C" {
 #include "generated/sdram_phy.h"
 }
 
-#undef ENABLE_DEBUG
-#undef ENABLE_SEFETY_CHECK
+struct ChannelOffset {
+    uint32_t ch;
+    uint32_t off;
+};
+
+/*
+ * Cached DRAM system control configuration and precomputed address-decoding masks.
+ *
+ * DDR_NUM_CHANNELS must be a power of 2 (2^k):
+ *   1. Bitwise channel selection: Selecting a channel via bit-slicing / XOR hashing
+ *      (`(addr >> stripe_sh) & (DDR_NUM_CHANNELS - 1)`) requires a contiguous `k`-bit
+ *      mask (`ch_mask = 2^k - 1`), avoiding expensive integer division/modulo (`%`).
+ *   2. Exact local address compaction: Stripping the `k` channel-select bits out of
+ *      the system offset (`((addr >> (stripe_sh + k)) << stripe_sh) | low`) maps the
+ *      global address space bijectively (1-to-1 with zero gaps or aliasing) onto `2^k`
+ *      equal-sized channel apertures.
+ */
+struct DramSysctrlCashe {
+    DdrSysctrl reg;
+    uint32_t   k;
+    uint32_t   ch_mask;
+    uint32_t   stripe_sh;
+    uint32_t   stripe_mask;
+    uint32_t   contig_sh;
+    uint32_t   contig_mask;
+};
+
+static_assert(DDR_NUM_CHANNELS > 0 && (DDR_NUM_CHANNELS & (DDR_NUM_CHANNELS - 1)) == 0, "DDR_NUM_CHANNELS must be a power of 2");
 
 // Logging Macros for Simulation specific System-Level Messages
 #define LOG_SIM_CRITICAL(...) LOG_ENTITY_CRITICAL(ID_SYS(ENT_SIM), __VA_ARGS__)
@@ -44,26 +70,22 @@ extern "C" {
 #define LOG_SIM_INFO(...) LOG_ENTITY_INFO(ID_SYS(ENT_SIM), __VA_ARGS__)
 #define LOG_SIM_DEBUG(...) LOG_ENTITY_DEBUG(ID_SYS(ENT_SIM), __VA_ARGS__)
 
-void init_lpddr5_top();
-int  dispatch_to_ddr4(int mem_type, DdrMbox &mbox);
-int  dispatch_to_lpddr5(int mem_type, DdrMbox &mbox, uint32_t event_notify);
+void        init_ddr4_top(const volatile sig_atomic_t &terminated);
+static void sync_sysctrl_cache();
 
-Vdram_sim                   *top = nullptr;
-static VerilatedVcdC        *tfp = nullptr;
-static vluint64_t            sim_time = 0;
-static volatile sig_atomic_t terminated = 0;
+volatile sig_atomic_t terminated = 0;
+void (*sim_step[2])(uint32_t){};
+static struct DramSysctrlCashe dramSysctrlCashe{
+    .reg = {DDR_INTERLEAVE_XOR_HASH},
+    .k = __builtin_ctz(DDR_NUM_CHANNELS), // log2(DDR_NUM_CHANNELS)
+    .ch_mask = DDR_NUM_CHANNELS - 1U,
+    .stripe_sh = 6U, // Default 64B (2^6)
+    .stripe_mask = 0x3FU,
+    .contig_sh = 25U, // Default 32MB/ch (256MB / 8ch)
+    .contig_mask = (1U << 25U) - 1U,
+};
 
-static inline void topEval()
-{
-    top->eval();
-#if defined(ENABLE_TRACE) && (ENABLE_TRACE == 1)
-    if (tfp)
-        tfp->dump(sim_time);
-#endif
-    sim_time += 5;
-}
-
-std::string get_vcd_path(const char *waveform_name = STR(WAVEFORM_NAME))
+std::string get_vcd_path(const char *waveform_name)
 {
     std::string filename = std::string(waveform_name) + ".vcd";
 #ifdef LOG_DIR
@@ -74,16 +96,6 @@ std::string get_vcd_path(const char *waveform_name = STR(WAVEFORM_NAME))
 #else
     return filename;
 #endif
-}
-
-void simStepCycles(uint32_t cycles)
-{
-    for (uint32_t i = 0; i < cycles && !terminated; i++) {
-        top->clk = 0;
-        topEval();
-        top->clk = 1;
-        topEval();
-    }
 }
 
 static void sigHandler(int sig)
@@ -204,192 +216,6 @@ static int recvAll(int fd, void *buf, size_t len)
     return got == len;
 }
 
-// LiteDRAM CSR & Delay Hooks (Required by generated/csr.h & sdram_phy.h)
-extern "C" uint32_t csr_read_simple(unsigned long addr)
-{
-    top->wb_ctrl_adr = static_cast<uint32_t>(addr >> 2);
-    top->wb_ctrl_sel = 0xF;
-    top->wb_ctrl_cti = 0;
-    top->wb_ctrl_bte = 0;
-    top->wb_ctrl_we = 0;
-    top->wb_ctrl_cyc = 1;
-    top->wb_ctrl_stb = 1;
-
-    uint32_t timeout = 1000;
-    do {
-        simStepCycles(1);
-    } while (!top->wb_ctrl_ack && --timeout);
-
-    uint32_t val = top->wb_ctrl_dat_r;
-    top->wb_ctrl_cyc = 0;
-    top->wb_ctrl_stb = 0;
-    simStepCycles(1);
-    return val;
-}
-
-extern "C" void csr_write_simple(uint32_t val, unsigned long addr)
-{
-    top->wb_ctrl_adr = static_cast<uint32_t>(addr >> 2);
-    top->wb_ctrl_dat_w = val;
-    top->wb_ctrl_sel = 0xF;
-    top->wb_ctrl_cti = 0;
-    top->wb_ctrl_bte = 0;
-    top->wb_ctrl_we = 1;
-    top->wb_ctrl_cyc = 1;
-    top->wb_ctrl_stb = 1;
-
-    uint32_t timeout = 1000;
-    do {
-        simStepCycles(1);
-    } while (!top->wb_ctrl_ack && --timeout);
-
-    top->wb_ctrl_cyc = 0;
-    top->wb_ctrl_stb = 0;
-    top->wb_ctrl_we = 0;
-    simStepCycles(1);
-}
-
-extern "C" void cdelay(int i)
-{
-    if (i > 0)
-        simStepCycles(static_cast<uint32_t>(i));
-}
-
-#define MAX_DDR_TRANSACTION_CYCLES 250
-#define TRANSACTION_CYCLES_COUNT(tran_cycles) uint32_t tran_cycles = 0
-#define STATS_PRINT_TRANSACTION_CYCLES(tran_cycles) "max transaction cycles: %u", tran_cycles
-#define STATS_TRANSACTION_CYCLES(n, tran_cycles) \
-    if (n > tran_cycles) \
-    tran_cycles = n
-
-TRANSACTION_CYCLES_COUNT(tran_cycles);
-
-// LiteDRAM 64-bit AXI4 User Port Read/Write
-static void axiWriteLiteDram(uint32_t offset, uint64_t val, uint32_t size)
-{
-    uint32_t lane = offset & 0x7U;
-    uint64_t mask = (size >= 8) ? ~0ULL : ((1ULL << (size * 8)) - 1ULL);
-    uint8_t  strb = ((size >= 8) ? 0xFFU : ((1U << size) - 1U)) << lane;
-
-    // Drive AW, W, and BREADY while clk is LOW
-    top->clk = 0;
-    top->user_port_axi_0_awid = 0;
-    top->user_port_axi_0_awaddr = offset & ~0x7U;
-    top->user_port_axi_0_awlen = 0;
-    top->user_port_axi_0_awsize = 3;  /* 8 bytes */
-    top->user_port_axi_0_awburst = 1; /* INCR */
-    top->user_port_axi_0_awvalid = 1;
-
-    top->user_port_axi_0_wdata = (val & mask) << (lane * 8);
-    top->user_port_axi_0_wstrb = strb;
-    top->user_port_axi_0_wlast = 1;
-    top->user_port_axi_0_wvalid = 1;
-    top->user_port_axi_0_bready = 1;
-    topEval();
-
-    int  n = 0;
-    bool aw_done = false, w_done = false, b_done = false;
-    while ((!aw_done || !w_done || !b_done) && n++ < MAX_DDR_TRANSACTION_CYCLES) {
-        // Determine which handshakes will fire on this rising edge
-        bool aw_fire = top->user_port_axi_0_awvalid && top->user_port_axi_0_awready;
-        bool w_fire = top->user_port_axi_0_wvalid && top->user_port_axi_0_wready;
-        bool b_fire = top->user_port_axi_0_bvalid && top->user_port_axi_0_bready;
-
-        // Rising edge: RTL flops sample inputs
-        top->clk = 1;
-        topEval();
-
-        if (aw_fire)
-            aw_done = true;
-        if (w_fire)
-            w_done = true;
-        if (b_fire)
-            b_done = true;
-
-        // Falling edge: deassert valid/ready for completed channels
-        top->clk = 0;
-        if (aw_done)
-            top->user_port_axi_0_awvalid = 0;
-        if (w_done) {
-            top->user_port_axi_0_wvalid = 0;
-            top->user_port_axi_0_wlast = 0;
-        }
-        if (b_done)
-            top->user_port_axi_0_bready = 0;
-        topEval();
-    }
-
-    STATS_TRANSACTION_CYCLES(n, tran_cycles);
-    if (!b_done) {
-        std::cout << __func__ << " ERROR: Timeout at off=0x" << std::hex << offset
-                  << " aw_done=" << aw_done << " w_done=" << w_done
-                  << " awready=" << (int)top->user_port_axi_0_awready
-                  << " wready=" << (int)top->user_port_axi_0_wready
-                  << " bvalid=" << (int)top->user_port_axi_0_bvalid
-                  << std::dec << std::endl;
-        top->user_port_axi_0_awvalid = 0;
-        top->user_port_axi_0_wvalid = 0;
-        top->user_port_axi_0_wlast = 0;
-        top->user_port_axi_0_bready = 0;
-    }
-
-    // Flush LiteDRAMNativePortConverter partial-line buffer with awvalid=0
-    simStepCycles(64);
-}
-
-static uint64_t axiReadLiteDram(uint32_t offset, uint32_t size)
-{
-    uint32_t lane = offset & 0x7U;
-    uint64_t mask = (size >= 8) ? ~0ULL : ((1ULL << (size * 8)) - 1ULL);
-
-    // Drive AR and RREADY while clk is LOW
-    top->clk = 0;
-    top->user_port_axi_0_arid = 0;
-    top->user_port_axi_0_araddr = offset & ~0x7U;
-    top->user_port_axi_0_arlen = 0;
-    top->user_port_axi_0_arsize = 3;
-    top->user_port_axi_0_arburst = 1;
-    top->user_port_axi_0_arvalid = 1;
-    top->user_port_axi_0_rready = 1;
-    topEval();
-
-    int      n = 0;
-    uint64_t rdata = 0;
-    bool     ar_done = false, r_done = false;
-    while ((!ar_done || !r_done) && n++ < MAX_DDR_TRANSACTION_CYCLES) {
-        bool ar_fire = top->user_port_axi_0_arvalid && top->user_port_axi_0_arready;
-        bool r_fire = top->user_port_axi_0_rvalid && top->user_port_axi_0_rready;
-
-        if (r_fire)
-            rdata = (top->user_port_axi_0_rdata >> (lane * 8)) & mask;
-
-        // Rising edge
-        top->clk = 1;
-        topEval();
-
-        if (ar_fire)
-            ar_done = true;
-        if (r_fire)
-            r_done = true;
-
-        // Falling edge
-        top->clk = 0;
-        if (ar_done)
-            top->user_port_axi_0_arvalid = 0;
-        if (r_done)
-            top->user_port_axi_0_rready = 0;
-        topEval();
-    }
-
-    STATS_TRANSACTION_CYCLES(n, tran_cycles);
-    if (!r_done) {
-        std::cout << __func__ << " ERROR: Timeout at off=0x" << std::hex << offset
-                  << " ar_done=" << ar_done << " rvalid=" << (int)top->user_port_axi_0_rvalid
-                  << std::dec << std::endl;
-    }
-    return rdata;
-}
-
 static bool isMessagePending(int fd)
 {
     struct pollfd pfd{fd, POLLIN, 0};
@@ -468,36 +294,60 @@ static inline void copy_u64(void *dst, const void *src, uint32_t len)
     }
 }
 
-static void parse_mmio_msg(MmioUserMsg &msg, DdrMbox &mbox, uint32_t &event_notify)
+static inline ChannelOffset decode_dram_addr(uint32_t off)
 {
-#ifdef ENABLE_DEBUG
-    if (msg.addr & 3U) {
-        LOG_SIM_WARNING("Unaligned MMIO access at addr=0x%08x", msg.addr);
+    const DramSysctrlCashe &c = dramSysctrlCashe;
+
+    switch (c.reg.interleave_mode) {
+    case DDR_INTERLEAVE_CONTIGUOUS:
+        return {
+            (off >> c.contig_sh) & c.ch_mask, off & c.contig_mask
+        };
+    case DDR_INTERLEAVE_CACHELINE_64: {
+        uint32_t ch = (off >> c.stripe_sh) & c.ch_mask;
+        uint32_t low = off & c.stripe_mask;
+        uint32_t high = (off >> (c.stripe_sh + c.k)) << c.stripe_sh;
+        return {ch, high | low};
     }
-#endif
-    const uint32_t off = static_cast<uint32_t>(msg.addr);
+    case DDR_INTERLEAVE_XOR_HASH: {
+        uint32_t ch = ((off >> c.stripe_sh) ^ (off >> (c.stripe_sh + 6U))) & c.ch_mask;
+        uint32_t low = off & c.stripe_mask;
+        uint32_t high = (off >> (c.stripe_sh + c.k)) << c.stripe_sh;
+        return {ch, high | low};
+    }
+    default:
+        return {0U, off};
+    }
+}
+
+static void simStepCycles(uint32_t cycles)
+{
+    sim_step[0](cycles);
+    sim_step[1](cycles);
+}
+
+static int parse_mmio_mbox_msg(MmioUserMsg &msg, DdrMbox *mbox, uint32_t *event_notify)
+{
+    const uint32_t addr = static_cast<uint32_t>(msg.addr) - DDR_MBOX_OFFSET;
+    const uint32_t ch = addr / DDR_MBOX_BYTE_SIZE;
+    const uint32_t off = addr % DDR_MBOX_BYTE_SIZE;
     const uint32_t idx = off >> 2;
     const uint32_t size = static_cast<uint32_t>(msg.size);
-    const uint32_t mbox_size = DDR_GET_MBOX_SIZE(mbox.config) * sizeof(uint32_t);
-#ifdef ENABLE_SEFETY_CHECK
-    if (off > mbox_size) {
-        LOG_SIM_WARNING("Out-of-bounds MMIO access at 0x%08X", msg.addr);
-    }
-#endif
-    auto *mbox_ptr = reinterpret_cast<uint8_t *>(&mbox);
+
+    auto *mbox_ptr = reinterpret_cast<uint8_t *>(&mbox[ch]);
 
     if (msg.op == MMIO_USER_WRITE) {
-        mbox.dirty_bm |= BIT(idx);
+        mbox[ch].dirty_bm |= BIT(idx);
         switch (off) {
         case DDR_CTRL_REG:
             copy_u64(mbox_ptr + off, &msg.data, size);
-            if (mbox.ctrl == DDR_CTRL_START_TRAIN) {
-                mbox.status = DDR_STATUS_BUSY;
-                event_notify |= EVT_DDR_START_TRAIN;
-                LOG_DDR_INFO("Doorbell START_TRAIN latched (BUSY=1)");
-            } else if (mbox.status & DDR_STATUS_TRAIN_DONE) {
-                event_notify |= EVT_DDR_CTRL_UPDATE;
-                LOG_DDR_INFO("Control update to 0x%08x (TRAIN_DONE=1, BUSY=0)", mbox.ctrl);
+            if (mbox[ch].ctrl == DDR_CTRL_START_TRAIN) {
+                mbox[ch].status = DDR_STATUS_BUSY;
+                event_notify[ch] |= EVT_DDR_START_TRAIN;
+                LOG_DDR_INFO("Doorbell channel %u START_TRAIN latched (BUSY=1)", ch);
+            } else if (mbox[ch].status & DDR_STATUS_TRAIN_DONE) {
+                event_notify[ch] |= EVT_DDR_CTRL_UPDATE;
+                LOG_DDR_INFO("Control update to channel %u 0x%08x (TRAIN_DONE=1, BUSY=0)", ch, mbox[ch].ctrl);
             }
             break;
         case DDR_STATUS_REG:
@@ -505,8 +355,11 @@ static void parse_mmio_msg(MmioUserMsg &msg, DdrMbox &mbox, uint32_t &event_noti
             break;
         case DDR_CONFIG_REG:
             copy_u64(mbox_ptr + off, &msg.data, size);
-            event_notify |= EVT_DDR_CFG_UPDATE;
-            LOG_DDR_INFO("Config set to 0x%08x (mem_type=%u, corner=%u, mbox.size=%u)", mbox.config, DDR_GET_MEM_TYPE(mbox.config), DDR_GET_PROCESS_CORNER(mbox.config), mbox_size);
+            event_notify[ch] |= EVT_DDR_CFG_UPDATE;
+            // clang-format off
+            LOG_DDR_INFO("Config channel %u set to 0x%08x (mem_type=%u, corner=%u)",
+                ch, mbox[ch].config, DDR_GET_MEM_TYPE(mbox[ch].config), DDR_GET_PROCESS_CORNER(mbox[ch].config));
+            // clang-format on
             break;
         case DDR_DIRTY_REG:
             // W1C (Write-1-to-Clear) from guest firmware if needed
@@ -516,13 +369,19 @@ static void parse_mmio_msg(MmioUserMsg &msg, DdrMbox &mbox, uint32_t &event_noti
             copy_u64(mbox_ptr + off, &msg.data, size);
             break;
         }
-        return;
     }
 
     if (msg.op == MMIO_USER_READ) {
         msg.data = 0;
         copy_u64(&msg.data, mbox_ptr + off, size);
     }
+    return ch;
+}
+
+void dispatch_to_lpddr5_mode_register(int ch, int mr)
+{
+    (void)ch;
+    (void)mr;
 }
 
 int main(int argc, char **argv)
@@ -553,25 +412,11 @@ int main(int argc, char **argv)
     LOG_SIM_INFO("Starting RTL Reset Sequence...");
 
     Verilated::commandArgs(argc, argv);
-    top = new Vdram_sim;
-
 #if defined(ENABLE_TRACE) && (ENABLE_TRACE == 1)
     Verilated::traceEverOn(true);
-    tfp = new VerilatedVcdC;
-    top->trace(tfp, 99);
-    std::string vcd_path = get_vcd_path();
-    tfp->open(vcd_path.c_str());
-    top->sim_trace = 1;
-#else
-    top->sim_trace = 0;
 #endif
+    init_ddr4_top(terminated);
     init_lpddr5_top();
-
-    // Wait for LiteDRAM internal POR counter to release user_rst
-    while (top->user_rst && !terminated) {
-        simStepCycles(1);
-    }
-    simStepCycles(10);
 
     LOG_SIM_INFO("RTL reset released. Connecting to QEMU MMIO socket...");
 
@@ -583,15 +428,17 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    alignas(8) static DdrMbox mbox{};
-    static uint32_t           event_notify = 0;
+    alignas(8) static DdrMbox mbox[DDR_NUM_CHANNELS]{};
+    static uint32_t           event_notify[DDR_NUM_CHANNELS] = {0};
 
     while (!Verilated::gotFinish() && !terminated) {
         simStepCycles(1);
+        int ch = 0;
 
         if (isMessagePending(fd)) {
             MmioUserMsg msg{};
             int         n = recvAll(fd, &msg, sizeof(msg));
+
             if (n == 0) {
                 LOG_SIM_INFO("QEMU closed MMIO socket, exiting loop.");
                 break;
@@ -599,70 +446,80 @@ int main(int argc, char **argv)
                 LOG_SIM_ERROR("MMIO socket %s on recvAll, exiting loop.", mmio_sock.c_str());
                 break;
             }
-#ifdef ENABLE_DEBUG
-            std::cout << "[ddr_sim] <-- RX MMIO " << (msg.op == MMIO_USER_WRITE ? "WR" : "RD")
-                      << " addr=0x" << std::hex << msg.addr
-                      << " size=" << std::dec << msg.size
-                      << " data=0x" << std::hex << msg.data << std::dec << std::endl;
-            std::fflush(stdout);
-#endif
-            if (msg.addr < MAX_DDR_MBOX_BYTE_SIZE) {
-                parse_mmio_msg(msg, mbox, event_notify);
-            } else if (msg.addr >= DDR_MEM_OFFSET && msg.addr < DDR_MEM_OFFSET + DDR_MEM_SIZE) {
-                uint32_t ddr_off = static_cast<uint32_t>(msg.addr - DDR_MEM_OFFSET);
+
+            if (msg.addr >= DDR_SYSCTRL_OFFSET && msg.addr < DDR_SYSCTRL_OFFSET + DDR_SYSCTRL_APERTURE_SIZE) {
+                const uint32_t off = static_cast<uint32_t>(msg.addr - DDR_SYSCTRL_OFFSET);
+                auto          *ptr = reinterpret_cast<uint8_t *>(&dramSysctrlCashe.reg);
+
                 if (msg.op == MMIO_USER_WRITE) {
-#ifdef ENABLE_DEBUG
-                    std::cout << "[ddr_sim] AXI4 WR off=0x" << std::hex << ddr_off
-                              << " val=0x" << msg.data << std::dec << std::endl;
-#endif
-                    axiWriteLiteDram(ddr_off, msg.data, msg.size);
+                    copy_u64(ptr + off, &msg.data, msg.size);
+                    sync_sysctrl_cache();
+                    // clang-format off
+                    LOG_SIM_INFO("Sysctrl update to mode=%u stripe_sh=%u contig_sh=%u",
+                                dramSysctrlCashe.reg.interleave_mode,
+                                dramSysctrlCashe.stripe_sh, dramSysctrlCashe.contig_sh);
+                    // clang-format on
                 } else {
-                    msg.data = axiReadLiteDram(ddr_off, msg.size);
-#ifdef ENABLE_DEBUG
-                    std::cout << "[ddr_sim] AXI4 RD off=0x" << std::hex << ddr_off
-                              << " -> 0x" << msg.data << std::dec << std::endl;
-#endif
+                    msg.data = 0;
+                    copy_u64(&msg.data, ptr + off, msg.size);
+                }
+            } else if (msg.addr >= DDR_MBOX_OFFSET && msg.addr < DDR_MBOX_OFFSET + DDR_MBOX_APERTURE_SIZE) {
+                ch = parse_mmio_mbox_msg(msg, mbox, event_notify);
+            } else if (msg.addr >= DDR_MR_OFFSET && msg.addr < DDR_MR_OFFSET + DDR_MR_APERTURE_SIZE) {
+                const uint32_t addr = static_cast<uint32_t>(msg.addr) - DDR_MR_OFFSET;
+                const uint32_t chl = addr / DDR_MR_BYTE_SIZE;
+                const uint32_t off = addr % DDR_MR_BYTE_SIZE;
+                const uint32_t idx = off >> 2;
+                dispatch_to_lpddr5_mode_register(chl, idx);
+            } else if (msg.addr >= DDR_MEM_OFFSET && msg.addr < DDR_MEM_OFFSET + DDR_MEM_APERTURE_SIZE) {
+                uint32_t            off = static_cast<uint32_t>(msg.addr) - DDR_MEM_OFFSET;
+                const ChannelOffset slice = decode_dram_addr(off);
+                if (msg.op == MMIO_USER_WRITE) {
+                    axiWriteLiteDram(slice.ch, slice.off, msg.data, msg.size);
+                } else {
+                    msg.data = axiReadLiteDram(slice.ch, slice.off, msg.size);
                 }
             } else {
                 LOG_SIM_WARNING("Unmapped MMIO offset 0x%08X", msg.addr);
             }
 
             sendAll(fd, &msg, sizeof(msg));
-#ifdef ENABLE_DEBUG
-            std::cout << "[ddr_sim] --> TX ACK data=0x" << std::hex << msg.data << std::dec << std::endl;
-            std::fflush(stdout);
-#endif
         }
 
-        if (event_notify) {
-            int mem_type = DDR_GET_MEM_TYPE(mbox.config);
+        if (event_notify[ch]) {
+            int mem_type = DDR_GET_MEM_TYPE(mbox[ch].config);
             int rc = 0;
             if (mem_type == MEM_TYPE_DDR4) {
-                rc = dispatch_to_ddr4(MEM_TYPE_DDR4, mbox);
+                rc = dispatch_to_ddr4(mbox, ch);
             } else if (mem_type == MEM_TYPE_LPDDR5) {
-                rc = dispatch_to_lpddr5(MEM_TYPE_LPDDR5, mbox, event_notify);
+                rc = dispatch_to_lpddr5(mbox, ch, event_notify[ch]);
             } else {
-                LOG_SIM_ERROR("Unsupported memory type 0x%X in config=0x%08X", mem_type, mbox.config);
+                LOG_SIM_ERROR("Unsupported memory type 0x%X in config=0x%08X", mem_type, mbox[ch].config);
             }
             if (rc) {
                 LOG_SIM_WARNING("Memory ops failed with rc=%d", rc);
             }
-            event_notify = 0;
-            mbox.dirty_bm = 0;
+            event_notify[ch] = 0;
+            mbox[ch].dirty_bm = 0;
         }
     }
 
     LOG_SIM_INFO("Terminating DDR Sim...");
     close(fd);
-#if defined(ENABLE_TRACE) && (ENABLE_TRACE == 1)
-    if (tfp) {
-        tfp->close();
-        delete tfp;
-        LOG_SIM_INFO("Waveform saved to: %s", vcd_path.c_str());
-    }
-#endif
-    delete top;
-    LOG_SIM_INFO("stats: " STATS_PRINT_TRANSACTION_CYCLES(tran_cycles));
+    close_lpddr5_top();
+    close_ddr4_top();
     LOG_SIM_INFO("DDR Sim terminated.");
     return 0;
+}
+
+static void sync_sysctrl_cache()
+{
+    const DdrSysctrl &r = dramSysctrlCashe.reg;
+
+    dramSysctrlCashe.stripe_sh = (r.stripe_shift_log2 >= 6U) ? r.stripe_shift_log2 : 6U;
+    dramSysctrlCashe.stripe_mask = (1U << dramSysctrlCashe.stripe_sh) - 1U;
+
+    constexpr uint32_t default_contig_sh = __builtin_ctz(DDR_MEM_APERTURE_SIZE) - __builtin_ctz(DDR_NUM_CHANNELS);
+    dramSysctrlCashe.contig_sh = (r.contig_shift_log2 > 0U) ? r.contig_shift_log2 : default_contig_sh;
+    dramSysctrlCashe.contig_mask = (1U << dramSysctrlCashe.contig_sh) - 1U;
 }

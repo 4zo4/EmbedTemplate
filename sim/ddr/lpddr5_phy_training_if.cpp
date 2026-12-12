@@ -21,6 +21,12 @@ extern "C" {
 #include "generated/sdram_phy.h"
 }
 
+namespace {
+ddr_sim::PhyPinOps init_lpddr5_PinOps(Vlpddr5_phy *dut);
+}
+
+#define INVALID_CH 0xFFU
+
 #define DDR_TEMP_MIN_C (-50)
 #define DDR_TEMP_MAX_C (215)
 #define DDR_VOLT_MIN_MV (-50)
@@ -28,29 +34,63 @@ extern "C" {
 #define DDR_DCD_MIN (-15)
 #define DDR_DCD_MAX (15)
 
-std::string get_vcd_path(const char *waveform_name = STR(WAVEFORM_NAME));
+typedef struct Lpddr5ChSim {
+    int                          ch; // system channel id
+    Vlpddr5_phy                 *top;
+    VerilatedVcdC               *tfp;
+    vluint64_t                   sim_time;
+    ddr_sim::Lpddr5TrainingCtrl *pmu;
+} Lpddr5ChSim_t;
 
-static Vlpddr5_phy   *top = nullptr; // Pointer to the top-level Verilator (Vlpddr5_phy) simulation module
-static VerilatedVcdC *tfp = nullptr;
-static vluint64_t     sim_time = 0;
+static Lpddr5ChSim_t ddr5[DDR_NUM_LPDDR5_CHANNELS]{};
 
-static inline void topEval()
+static uint8_t next = 0;
+static uint8_t sim_ch[DDR_NUM_CHANNELS]; // mapping system channel to simulated lpddr5 phy channel
+
+static void reset_sim_ch_map()
 {
-    top->eval();
+    next = 0;
+    for (int i = 0; i < DDR_NUM_LPDDR5_CHANNELS; i++) {
+        ddr5[i].ch = INVALID_CH;
+    }
+    for (int i = 0; i < DDR_NUM_CHANNELS; i++) {
+        sim_ch[i] = INVALID_CH;
+    }
+}
+
+static int get_sim_ch(int ch)
+{
+    int idx = sim_ch[ch];
+
+    if (idx == INVALID_CH) {
+        idx = next++;
+        ddr5[idx].ch = ch;
+        sim_ch[ch] = idx;
+    }
+    return idx;
+}
+
+static inline void topEval(int ch)
+{
+    ddr5[ch].top->eval();
 #if defined(ENABLE_TRACE) && (ENABLE_TRACE == 1)
-    if (tfp)
-        tfp->dump(sim_time);
+    if (ddr5[ch].tfp && ch == TRACE_LPDDR5_CH)
+        ddr5[ch].tfp->dump(ddr5[ch].sim_time);
 #endif
-    sim_time += 5;
+    ddr5[ch].sim_time += 5;
 }
 
 static void simStepCycles(uint32_t cycles)
 {
-    for (uint32_t i = 0; i < cycles; i++) {
-        top->clk = 0;
-        topEval();
-        top->clk = 1;
-        topEval();
+    for (uint32_t c = 0; c < cycles; c++) {
+        for (int ch = 0; ch < DDR_NUM_LPDDR5_CHANNELS; ch++) {
+            ddr5[ch].top->clk = 0;
+            topEval(ch);
+        }
+        for (int ch = 0; ch < DDR_NUM_LPDDR5_CHANNELS; ch++) {
+            ddr5[ch].top->clk = 1;
+            topEval(ch);
+        }
     }
 }
 
@@ -67,47 +107,74 @@ static inline void setNibble64(QData &reg, uint8_t idx, uint8_t val)
 
 void init_lpddr5_top()
 {
-    top = new Vlpddr5_phy;
+    sim_step[1] = simStepCycles;
+    reset_sim_ch_map();
+
+    for (int ch = 0; ch < DDR_NUM_LPDDR5_CHANNELS; ch++) {
+        Vlpddr5_phy *top = new Vlpddr5_phy;
+        ddr5[ch].top = top;
+        ddr5[ch].pmu = new ddr_sim::Lpddr5TrainingCtrl(init_lpddr5_PinOps(top));
 #if defined(ENABLE_TRACE) && (ENABLE_TRACE == 1)
-    Verilated::traceEverOn(true);
-    tfp = new VerilatedVcdC;
-    top->trace(tfp, 99);
-    std::string vcd_path = get_vcd_path(STR(PHY_WAVEFORM_NAME));
-    tfp->open(vcd_path.c_str());
-    top->sim_trace = 1;
+        if (ch == TRACE_LPDDR5_CH) {
+            VerilatedVcdC *tfp = new VerilatedVcdC;
+            ddr5[ch].tfp = tfp;
+            top->trace(tfp, 99);
+            std::string vcd_name = std::string(STR(PHY_WAVEFORM_NAME)) + "_ch" + std::to_string(ch);
+            std::string vcd_path = get_vcd_path(vcd_name.c_str());
+            tfp->open(vcd_path.c_str());
+            top->sim_trace = 1;
+        } else {
+            top->sim_trace = 0;
+        }
 #else
-    top->sim_trace = 0;
+        top->sim_trace = 0;
 #endif
-    top->rst_n = 0;
-    top->clk = 0;
-    top->dfi_init_start = 0;
-    top->trn_done = 0;
-    top->ctrl_wr_valid = 0;
-    top->ctrl_rd_valid = 0;
-    top->trn_mrw_valid = 0;
-    top->trn_mrr_valid = 0;
-    top->trn_mpc_valid = 0;
-    top->trn_wr_fifo_valid = 0;
-    top->trn_rd_fifo_valid = 0;
-    top->trn_cbt_ca_valid = 0;
+        top->rst_n = 0;
+        top->clk = 0;
+        top->dfi_init_start = 0;
+        top->trn_done = 0;
+        top->ctrl_wr_valid = 0;
+        top->ctrl_rd_valid = 0;
+        top->trn_mrw_valid = 0;
+        top->trn_mrr_valid = 0;
+        top->trn_mpc_valid = 0;
+        top->trn_wr_fifo_valid = 0;
+        top->trn_rd_fifo_valid = 0;
+        top->trn_cbt_ca_valid = 0;
 
-    // Default midpoint taps & mild board skew
-    top->phy_ca_tap = 32;
-    top->phy_wck_tap = 32;
-    top->phy_dq_tx_tap = 32;
-    top->phy_rdqs_gate_tap = 32;
-    top->phy_rdqs_rx_tap = 32;
-    top->phy_host_rx_vref = 64;
-    for (uint8_t b = 0; b < 16; ++b) {
-        setNibble64(top->phy_dq_tx_pbd, b, 8U);
-        setNibble64(top->phy_dq_rx_pbd, b, 8U);
-        setNibble64(top->chan_wr_skew, b, static_cast<uint8_t>(6U + (b % 5U)));
-        setNibble64(top->chan_rd_skew, b, static_cast<uint8_t>(6U + ((b * 3U) % 5U)));
+        // Default midpoint taps & mild board skew
+        top->phy_ca_tap = 32;
+        top->phy_wck_tap = 32;
+        top->phy_dq_tx_tap = 32;
+        top->phy_rdqs_gate_tap = 32;
+        top->phy_rdqs_rx_tap = 32;
+        top->phy_host_rx_vref = 64;
+        for (uint8_t b = 0; b < 16; ++b) {
+            setNibble64(top->phy_dq_tx_pbd, b, 8U);
+            setNibble64(top->phy_dq_rx_pbd, b, 8U);
+            setNibble64(top->chan_wr_skew, b, static_cast<uint8_t>(6U + (b % 5U)));
+            setNibble64(top->chan_rd_skew, b, static_cast<uint8_t>(6U + ((b * 3U) % 5U)));
+        }
     }
-
     simStepCycles(8);
-    top->rst_n = 1;
+    for (int ch = 0; ch < DDR_NUM_LPDDR5_CHANNELS; ch++) {
+        ddr5[ch].top->rst_n = 1;
+    }
     simStepCycles(4);
+}
+
+void close_lpddr5_top()
+{
+    for (int ch = 0; ch < DDR_NUM_LPDDR5_CHANNELS; ch++) {
+#if defined(ENABLE_TRACE) && (ENABLE_TRACE == 1)
+        if (ddr5[ch].tfp) {
+            ddr5[ch].tfp->close();
+            delete ddr5[ch].tfp;
+        }
+#endif
+        delete ddr5[ch].pmu;
+        delete ddr5[ch].top;
+    }
 }
 
 static constexpr uint32_t LPDDR5_DIRTY_TEMP_MASK = BIT(offsetof(DdrMboxLpddr5, config) >> 2);
@@ -115,8 +182,11 @@ static constexpr uint32_t LPDDR5_DIRTY_VOLT_MASK = BIT(offsetof(DdrMboxLpddr5, v
 static constexpr uint32_t LPDDR5_DIRTY_DCD_MASK = BIT(offsetof(DdrMboxLpddr5, injected_dcd) >> 2);
 static constexpr uint32_t LPDDR5_PVT_DIRTY_MASK = LPDDR5_DIRTY_TEMP_MASK | LPDDR5_DIRTY_VOLT_MASK | LPDDR5_DIRTY_DCD_MASK;
 
-int lpddr5_post_training(DdrMboxLpddr5 &mbox, ddr_sim::Lpddr5TrainingCtrl &pmu, Vlpddr5_phy *top, uint32_t event_notify)
+int lpddr5_post_training(DdrMboxLpddr5 &mbox, int ch, uint32_t event_notify)
 {
+    ddr_sim::Lpddr5TrainingCtrl &pmu = *ddr5[ch].pmu;
+    Vlpddr5_phy                 *top = ddr5[ch].top;
+
     if (event_notify & EVT_DDR_CTRL_UPDATE) {
         if (mbox.ctrl == DDR_CTRL_FIFO_WRITE_TRIG) {
             pmu.WriteFifo(mbox.fifo_wr_data);
@@ -142,22 +212,22 @@ int lpddr5_post_training(DdrMboxLpddr5 &mbox, ddr_sim::Lpddr5TrainingCtrl &pmu, 
             const uint8_t corner = DDR_GET_PROCESS_CORNER(mbox.config);
             const int16_t temp_c = DDR_GET_TEMP(mbox.config);
             top->temp_c = clamp_i16(temp_c, DDR_TEMP_MIN_C, DDR_TEMP_MAX_C);
+            // clang-format off
             const int8_t corner_volt = (corner == DDR_PROCESS_CORNER_FF) ? -10 :
-                (corner == DDR_PROCESS_CORNER_SS)                        ? 10 :
-                                                                           0;
+                                       (corner == DDR_PROCESS_CORNER_SS) ? 10 : 0;
             top->volt_delta_mv = static_cast<int8_t>(std::clamp<int32_t>(
-                mbox.volt_delta_mv + corner_volt, -50, 50
-            ));
+                mbox.volt_delta_mv + corner_volt, -50, 50));
+            // clang-format on
         }
 
         if (pvt_dirty & LPDDR5_DIRTY_VOLT_MASK) {
             const uint8_t corner = DDR_GET_PROCESS_CORNER(mbox.config);
+            // clang-format off
             const int8_t  corner_volt = (corner == DDR_PROCESS_CORNER_FF) ? -10 :
-                 (corner == DDR_PROCESS_CORNER_SS)                        ? 10 :
-                                                                            0;
+                                        (corner == DDR_PROCESS_CORNER_SS) ? 10 : 0;
             top->volt_delta_mv = static_cast<int8_t>(std::clamp<int32_t>(
-                mbox.volt_delta_mv + corner_volt, -50, 50
-            ));
+                mbox.volt_delta_mv + corner_volt, -50, 50));
+            // clang-format on
         }
 
         if (pvt_dirty & LPDDR5_DIRTY_DCD_MASK) {
@@ -176,7 +246,8 @@ int lpddr5_post_training(DdrMboxLpddr5 &mbox, ddr_sim::Lpddr5TrainingCtrl &pmu, 
         mbox.track_wr_offset = r.track_wr_offset;
         mbox.track_rd_offset = r.track_rd_offset;
         // clang-format off
-        LOG_DDR_INFO("PVT update dirty=0x%02x (temp=%d°C volt=%dmV, dcd=%d)", pvt_dirty,
+        LOG_DDR_INFO("PVT channel %d update dirty=0x%02x (temp=%d°C volt=%dmV, dcd=%d)",
+                     ddr5[ch].ch, pvt_dirty,
                      static_cast<int16_t>(top->temp_c),
                      static_cast<int8_t>(top->volt_delta_mv),
                      static_cast<int8_t>(top->injected_dcd));
@@ -187,25 +258,30 @@ int lpddr5_post_training(DdrMboxLpddr5 &mbox, ddr_sim::Lpddr5TrainingCtrl &pmu, 
     return -1;
 }
 
-int lpddr5_training(DdrMboxLpddr5 &mbox, ddr_sim::Lpddr5TrainingCtrl &pmu, Vlpddr5_phy *top, uint32_t event_notify)
+int lpddr5_training(DdrMboxLpddr5 &mbox, int ch, uint32_t event_notify)
 {
+    ddr_sim::Lpddr5TrainingCtrl &pmu = *ddr5[ch].pmu;
+    Vlpddr5_phy                 *top = ddr5[ch].top;
+
     int16_t temp_c = DDR_GET_TEMP(mbox.config);
     uint8_t corner = DDR_GET_PROCESS_CORNER(mbox.config);
 
     // Apply corner & thermal offsets before running training sweeps
+    // clang-format off
     int8_t corner_volt = (corner == DDR_PROCESS_CORNER_FF) ? -10 :
-        (corner == DDR_PROCESS_CORNER_SS)                  ? 10 :
-                                                             0;
+                         (corner == DDR_PROCESS_CORNER_SS) ? 10 : 0;
     top->temp_c = temp_c;
     top->volt_delta_mv = static_cast<int8_t>(std::clamp<int32_t>(
-        mbox.volt_delta_mv + corner_volt, -50, 50
-    ));
+        mbox.volt_delta_mv + corner_volt, -50, 50));
     top->injected_dcd = static_cast<int8_t>(std::clamp<int32_t>(
-        mbox.injected_dcd, -15, 15
-    ));
+        mbox.injected_dcd, -15, 15));
+    // clang-format on
 
     uint32_t mask = (mbox.stage_mask != 0U) ? mbox.stage_mask : DDR_STAGE_ALL;
-    LOG_DDR_INFO("Running LPDDR5 6-stage PHY training (corner=0x%02x, temp=%d°C, mask=0x%02x)...", corner, temp_c, mask);
+    // clang-format off
+    LOG_DDR_INFO("Running LPDDR5 6-stage PHY training (channel %d corner=0x%02x, temp=%d°C, mask=0x%02x)...",
+                ddr5[ch].ch, corner, temp_c, mask);
+    // clang-format on
 
     bool        ok = pmu.RunTraining(mask);
     const auto &r = pmu.results();
@@ -244,9 +320,6 @@ int lpddr5_training(DdrMboxLpddr5 &mbox, ddr_sim::Lpddr5TrainingCtrl &pmu, Vlpdd
 
     // Post-training DFI Mux handover & LiteDRAM controller ready
     if (ok && top->dfi_init_complete) {
-        ddrctrl_init_done_write(1);
-        simStepCycles(10);
-
         uint32_t status = DDR_STATUS_TRAIN_DONE;
         if (top->zq_calibrated)
             status |= DDR_STATUS_ZQ_CALIBRATED;
@@ -255,33 +328,39 @@ int lpddr5_training(DdrMboxLpddr5 &mbox, ddr_sim::Lpddr5TrainingCtrl &pmu, Vlpdd
         mbox.status = status;
 
         // clang-format off
-        LOG_DDR_INFO("LPDDR5 Training PASS: CA=%ux%u RD=%ux%u WR0=%ux%u WR1=%ux%u WCK=%u",
-                    r.ca_eye.eye_width, r.ca_eye.eye_height, r.rd_eye.eye_width, r.rd_eye.eye_height,
-                    r.wr_eye_byte0.eye_width, r.wr_eye_byte0.eye_height, r.wr_eye_byte1.eye_width,
-                    r.wr_eye_byte1.eye_height, r.wck_center_tap);
+        LOG_DDR_INFO("LPDDR5 channel %d training PASS: CA=%ux%u RD=%ux%u WR0=%ux%u WR1=%ux%u WCK=%u",
+                    ddr5[ch].ch, r.ca_eye.eye_width, r.ca_eye.eye_height, r.rd_eye.eye_width,
+                    r.rd_eye.eye_height, r.wr_eye_byte0.eye_width, r.wr_eye_byte0.eye_height,
+                    r.wr_eye_byte1.eye_width, r.wr_eye_byte1.eye_height, r.wck_center_tap);
         // clang-format on
+        init_axi(ddr5[ch].ch);
         return 0;
     } else {
         mbox.status = DDR_STATUS_TRAIN_ERR;
-        LOG_DDR_ERROR("LPDDR5 Training FAIL: failed_stages=0x%08x, dfi_init_complete=%d", r.failed_stages, (int)top->dfi_init_complete);
-        return -1;
+        // clang-format off
+        LOG_DDR_ERROR("LPDDR5 channel %d training FAIL: failed_stages=0x%08x, dfi_init_complete=%d",
+                    ddr5[ch].ch, r.failed_stages, (int)top->dfi_init_complete);
+        // clang-format on
     }
+    return -1;
 }
 
-int lpddr5_ops(DdrMboxLpddr5 &mbox, ddr_sim::Lpddr5TrainingCtrl &pmu, Vlpddr5_phy *top, uint32_t event_notify)
+int lpddr5_ops(DdrMboxLpddr5 &mbox, int ch, uint32_t event_notify)
 {
-    LOG_DDR_DEBUG("%s: event=0x%08x dirty=0x%08x", __func__, event_notify, mbox.dirty_bm);
+    LOG_DDR_DEBUG("%s: channel %d event=0x%08x dirty=0x%08x", __func__, ddr5[ch].ch, event_notify, mbox.dirty_bm);
     if (event_notify & EVT_DDR_START_TRAIN) {
-        return lpddr5_training(mbox, pmu, top, event_notify);
+        return lpddr5_training(mbox, ch, event_notify);
     }
     if (mbox.status & DDR_STATUS_TRAIN_DONE) {
-        return lpddr5_post_training(mbox, pmu, top, event_notify);
+        return lpddr5_post_training(mbox, ch, event_notify);
     }
     return 0;
 }
 
 namespace {
 
+// Initializes and returns a set of PHY pin operation callbacks for the given LPDDR5 PHY simulation instance.
+// These callbacks provide an interface for performing MRW, MRR, MPC, FIFO, and other PHY-level operations in simulation.
 ddr_sim::PhyPinOps init_lpddr5_PinOps(Vlpddr5_phy *dut)
 {
     ddr_sim::PhyPinOps ops{};
@@ -390,14 +469,8 @@ ddr_sim::PhyPinOps init_lpddr5_PinOps(Vlpddr5_phy *dut)
 
 } // namespace
 
-int dispatch_to_lpddr5(int mem_type, DdrMbox &mbox, uint32_t event_notify)
+int dispatch_to_lpddr5(DdrMbox *mbox, int ch, uint32_t event_notify)
 {
-    int rc = -1;
-    if (mem_type == MEM_TYPE_LPDDR5) {
-        static ddr_sim::Lpddr5TrainingCtrl lpddr5_pmu{init_lpddr5_PinOps(top)};
-        rc = dispatch_handler<DdrMboxLpddr5>(mbox, [&](DdrMboxLpddr5 &m) {
-            return lpddr5_ops(m, lpddr5_pmu, top, event_notify);
-        });
-    }
-    return rc;
+    auto &lpddr5_mbox = *reinterpret_cast<DdrMboxLpddr5 *>(&mbox[ch]);
+    return lpddr5_ops(lpddr5_mbox, get_sim_ch(ch), event_notify);
 }

@@ -21,8 +21,11 @@ PHY_TOP_MODULE = $(PHY_TARGET)
 ENABLE_TEST ?= $(if $(filter test,$(MAKECMDGOALS)),1,0)
 ENABLE_TRACE ?= $(if $(filter trace,$(MAKECMDGOALS)),1,0)
 ENABLE_DEBUG ?= $(if $(filter debug,$(MAKECMDGOALS)),1,0)
+
 WAVEFORM_NAME ?= $(TARGET)
+TRACE_DDR4_CH ?= 0
 PHY_WAVEFORM_NAME ?= $(PHY_TARGET)
+TRACE_LPDDR5_CH ?= 0
 
 LITEDRAM_GEN ?= litedram_gen
 LITEDRAM_YAML ?= $(PROJECT_ROOT)/tools/sim/litedram/litedram_ddr4_sim.yml
@@ -61,14 +64,20 @@ INC_FLAGS = \
 	-I$(LITEDRAM_GEN_DIR)/software/include \
 	-I$(LITEDRAM_GEN_DIR)/gateware
 
+# NFLAGS - Normal Flags
+# DFLAGS - Debug Flags
+# VFLAGS - Verilation Flags
+# OFLAGS - Optimization Flags
+# CFLAGS - Compilation Flags
+# LDFLAGS - Linker Flags
 NFLAGS = -Wno-WIDTHTRUNC -Wno-WIDTHEXPAND -Wno-CASEX -Wno-CASEINCOMPLETE -Wno-COMBDLY -Wno-UNOPTFLAT --no-timing -Wno-fatal
 DFLAGS = --converge-limit 2000 --x-assign unique --x-initial unique -DVL_DEBUG
 OFLAGS ?= $(if $(filter 1,$(ENABLE_DEBUG)),-g -O0,-O3)
 
 VFLAGS := $(NFLAGS)
 PHY_VFLAGS = $(strip -I$(DDRSIM_HDL_DIR) $(NFLAGS))
-CFLAGS = $(strip -fPIC $(OFLAGS) $(INC_FLAGS) -I$(PHY_BUILD_DIR))
-LDFLAGS = -lpthread
+CFLAGS = $(strip -fPIC -ffunction-sections -fdata-sections $(OFLAGS) $(INC_FLAGS) -I$(PHY_BUILD_DIR))
+LDFLAGS = -Wl,--gc-sections -lpthread
 
 ifeq ($(ENABLE_DEBUG),1)
     VFLAGS += $(DFLAGS)
@@ -76,7 +85,12 @@ endif
 
 ifeq ($(ENABLE_TRACE),1)
     VFLAGS += --trace --trace-structs
-    CFLAGS += -DENABLE_TRACE=1 -DWAVEFORM_NAME=$(WAVEFORM_NAME) -DPHY_WAVEFORM_NAME=$(PHY_WAVEFORM_NAME) -DLOG_DIR=$(LOG_DIR)
+    CFLAGS += -DENABLE_TRACE=1 \
+              -DTRACE_DDR4_CH=$(TRACE_DDR4_CH) \
+              -DTRACE_LPDDR5_CH=$(TRACE_LPDDR5_CH) \
+              -DWAVEFORM_NAME=$(WAVEFORM_NAME) \
+              -DPHY_WAVEFORM_NAME=$(PHY_WAVEFORM_NAME) \
+              -DLOG_DIR=$(LOG_DIR)
 endif
 
 ifeq ($(ENABLE_TEST),1)
@@ -90,7 +104,9 @@ PHY_VFLAGS := $(strip -I$(DDRSIM_HDL_DIR) $(VFLAGS))
 TARGET_PATH := $(BUILD_DIR)/$(TARGET)
 PHY_LIB := $(PHY_BUILD_DIR)/V$(PHY_TARGET)__ALL.a
 BUILD_FLAGS_FILE := $(BUILD_DIR)/.build_flags
-CUR_BUILD_FLAGS := TRACE=$(ENABLE_TRACE) TEST=$(ENABLE_TEST) DEBUG=$(ENABLE_DEBUG) WAVE=$(WAVEFORM_NAME)
+CUR_BUILD_FLAGS := TRACE=$(ENABLE_TRACE) TEST=$(ENABLE_TEST) DEBUG=$(ENABLE_DEBUG) \
+                   WAVE=$(WAVEFORM_NAME) PHY_WAVE=$(PHY_WAVEFORM_NAME) \
+                   TRACE_DDR4_CH=$(TRACE_DDR4_CH) TRACE_LPDDR5_CH=$(TRACE_LPDDR5_CH)
 OLD_BUILD_FLAGS := $(shell cat $(BUILD_FLAGS_FILE) 2>/dev/null)
 
 ifneq ($(CUR_BUILD_FLAGS),$(OLD_BUILD_FLAGS))
@@ -115,6 +131,7 @@ $(LITEDRAM_HDL): $(LITEDRAM_YAML)
 		--name $(LITEDRAM_NAME) \
 		--output-dir $(LITEDRAM_GEN_DIR) \
 		--csr-csv $(LITEDRAM_GEN_DIR)/csr.csv
+	@sed -i -E 's/(por_count\s*<=\s*[0-9]+'\''d)6553[56]/\164/g; s/(por_count\s*<=\s*[0-9]+'\''h)[fF]{4}/\140/g' $(LITEDRAM_HDL)
 
 $(PHY_LIB): $(PHY_HDL_SOURCES)
 	$(VERILATOR) -cc -j 24 \
@@ -130,7 +147,7 @@ $(TARGET_PATH): $(LITEDRAM_HDL) $(PHY_LIB) $(CPP_SOURCES)
 ifneq ($(CUR_BUILD_FLAGS),$(OLD_BUILD_FLAGS))
 	@$(MAKE) clean_obj
 endif
-	$(VERILATOR) -cc --exe -j 24 \
+	$(VERILATOR) -cc --exe -j $(shell nproc) \
 		--top-module $(TOP_MODULE) \
 		$(LITEDRAM_HDL) \
 		$(CPP_SOURCES) \

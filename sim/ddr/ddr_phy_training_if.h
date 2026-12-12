@@ -4,17 +4,16 @@
 #define EVT_DDR_CTRL_UPDATE (1U << 1) // DDR control update event
 #define EVT_DDR_CFG_UPDATE (1U << 2)  // DDR configuration update event
 
-template <typename TargetMbox, typename EntryFn>
-int dispatch_handler(DdrMbox &mbox, EntryFn &&target_entry_fn)
-{
-    static_assert(sizeof(TargetMbox) <= sizeof(DdrMbox), "TargetMbox exceeds DdrMbox size");
-    static_assert(std::is_trivially_copyable_v<TargetMbox>, "TargetMbox must be trivially copyable");
+void init_axi(int ch);
+void init_lpddr5_top();
+void close_ddr4_top();
+void close_lpddr5_top();
+int  dispatch_to_ddr4(DdrMbox *mbox, int ch);
+int  dispatch_to_lpddr5(DdrMbox *mbox, int ch, uint32_t event_notify);
 
-    TargetMbox typed_mbox{};
-    std::memcpy(&typed_mbox, &mbox, sizeof(TargetMbox));
+void     axiWriteLiteDram(int ch, uint32_t offset, uint64_t val, uint32_t size);
+uint64_t axiReadLiteDram(int ch, uint32_t offset, uint32_t size);
 
-    int rc = target_entry_fn(typed_mbox);
+std::string get_vcd_path(const char *waveform_name);
 
-    std::memcpy(&mbox, &typed_mbox, sizeof(TargetMbox));
-    return rc;
-}
+extern void (*sim_step[2])(uint32_t);

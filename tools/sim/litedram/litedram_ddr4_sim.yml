@@ -1,22 +1,24 @@
 {
     # General ------------------------------------------------------------------
-    # Use "None" so your Verilator C++ Control Thread directly drives CSRs
-    # (Change to "vexriscv" if you want LiteDRAM to embed a RISC-V init core)
-    "cpu":            "None",
-    "memtype":        "DDR4",
-    "uart":           "fifo",
+    # Use "None" so Verilator C++ Control Thread directly drives CSRs
+    "cpu":              "None",
+    "memtype":          "DDR4",
+    "uart":             "fifo",
 
-    # PHY & SDRAM Module (Simulation) ------------------------------------------
-    "cmd_latency":    0,
-    "sdram_module":   "MT40A512M16",   # Standard 8Gb (512Mx16) DDR4-2400 module
-    "sdram_module_nb": 4,              # 4 x 16-bit chips = 64-bit data bus (8 byte lanes)
-    "sdram_rank_nb":  1,               # Single rank
-    "sdram_phy":      "USDDRPHY",      # Reference DDR4 PHY (overridden by --sim DFI PHY)
+    # PHY & SDRAM Module (Simulation - Reduced Memory Footprint) ---------------
+    # MT40A256M16 = 4Gb (256Mx16) DDR4 chip -> 512MB per chip
+    # 2 x 16-bit chips = 32-bit physical bus (1GB capacity/ch, ~512MB host RAM)
+    # 1 x 16-bit chip  = 16-bit physical bus (512MB capacity/ch, ~256MB host RAM)
+    "cmd_latency":      0,
+    "sdram_module":     "MT40A256M16",
+    "sdram_module_nb":  2,
+    "sdram_rank_nb":    1,
+    "sdram_phy":        "USDDRPHY",
 
     # Electrical Defaults (Used by generated C headers) ------------------------
-    "rtt_nom":        "40ohm",
-    "rtt_wr":         "120ohm",
-    "ron":            "34ohm",
+    "rtt_nom":          "40ohm",
+    "rtt_wr":           "120ohm",
+    "ron":              "34ohm",
 
     # Clocks (100 MHz sys_clk -> 800 MHz DDR4-1600 effective data rate) --------
     "input_clk_freq":   100e6,
@@ -27,7 +29,7 @@
     "cmd_buffer_depth": 16,
     "csr_data_width":   32,
 
-    # User Ports (Connected to your QEMU mmio-user memory bridge) --------------
+    # User Ports (Connected to QEMU mmio-user memory bridge) -------------------
     "user_ports": {
         "axi_0": {
             "type":       "axi",
