@@ -159,9 +159,6 @@ typedef struct temp_reg_cfg_s {
 
 // prototypes without include file
 
-int  init_ddr_and_test(uint8_t mem_type, uint32_t corner_profile, int16_t ambient_c);
-void lpddr5_notify_pvt_update(int32_t temp_c, int32_t volt_droop_mv);
-
 // Mock alarm interrupt and periodic temperature update signal from the hardware simulator to the temperature regulation
 // vGPIOControlTask for FreeRTOS posix port.
 void init_mock_interrupts(void);
@@ -234,6 +231,7 @@ static inline bool is_sim_suspended(void)
     return suspended & SIM_SUSPENDED;
 }
 
+#define DDR_CH_LPDDR5 1
 void sim_start(void)
 {
     if (is_sim_suspended()) {
@@ -241,7 +239,7 @@ void sim_start(void)
         vTaskResume(xCtrlHandle);
         vTaskResume(xHwHandle);
         suspended &= ~SIM_SUSPENDED;
-        init_ddr_and_test(MEM_TYPE_LPDDR5, DDR_PROCESS_CORNER_FF, sim_ctx.phy.ambient_temp_mC / 1000);
+        init_ddr_and_test(DDR_CH_LPDDR5, MEM_TYPE_LPDDR5, DDR_PROCESS_CORNER_FF, sim_ctx.phy.ambient_temp_mC / 1000);
     }
 }
 
@@ -580,7 +578,7 @@ static void run_temperature_regulation(volatile gpio_ctrl_t *gpio)
         last_ddr_temp = temp;
         // model ~0.4 mV supply droop per degree above 25°C
         int32_t droop_mv = (sim_ctx.reg.status.bits.is_heating && (temp > 25)) ? (-((temp - 25) * 4) / 10) : 0;
-        lpddr5_notify_pvt_update(temp, droop_mv);
+        lpddr5_notify_pvt_update(DDR_CH_LPDDR5, temp, droop_mv);
     }
 
     if ((sim_ctx.reg.time_window++ & (128 - 1)) == 0) {

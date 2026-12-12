@@ -177,6 +177,7 @@ endif()
 
 # --- DDR Sim (ddr_sim_lib) ---
 set(DDRSIM_SOURCES
+    ${DDRSIM_DIR}/ddr_sim_config.c
     ${DDRSIM_DIR}/ddr_sim_ddr4.c
     ${DDRSIM_DIR}/ddr_sim_dispatch.c
     ${DDRSIM_DIR}/ddr_sim_lpddr5.c
