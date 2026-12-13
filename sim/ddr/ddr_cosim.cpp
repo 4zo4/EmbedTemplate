@@ -77,6 +77,9 @@ static_assert(IS_POW2(DDR_NUM_CHANNELS), "DDR_NUM_CHANNELS must be a power of 2"
 
 void        init_ddr4_top(const volatile sig_atomic_t &terminated);
 static void sync_sysctrl_cache();
+static void parse_mmio_dram_msg(MmioUserMsg &msg);
+static int  parse_mmio_mbox_msg(MmioUserMsg &msg, DdrMbox *mbox, uint32_t *event_notify);
+static void copy_u64(void *dst, const void *src, uint32_t len);
 
 volatile sig_atomic_t terminated = 0;
 void (*sim_step[2])(uint32_t){};
@@ -247,63 +250,6 @@ static void sendAll(int fd, const void *buf, size_t len)
     }
 }
 
-static inline void copy_u64(void *dst, const void *src, uint32_t len)
-{
-    uint8_t       *d = (uint8_t *)dst;
-    const uint8_t *s = (const uint8_t *)src;
-
-    uint32_t misalign = (uint32_t)((uintptr_t)d & 0x7U);
-    uint32_t align_bytes = (8U - misalign) & 0x7U;
-
-    if (align_bytes > 0U && align_bytes <= len) {
-        if (align_bytes & 1U) {
-            *d = *s;
-            d += 1;
-            s += 1;
-        }
-        if (align_bytes & 2U) {
-            *(uint16_t *)d = *(const uint16_t *)s;
-            d += 2;
-            s += 2;
-        }
-        if (align_bytes & 4U) {
-            *(uint32_t *)d = *(const uint32_t *)s;
-            d += 4;
-            s += 4;
-        }
-        len -= align_bytes;
-    }
-
-    // 64-bit (QWORD) Copy - High Speed
-    while (len >= 8) {
-        *(uint64_t *)d = *(const uint64_t *)s;
-        d += 8;
-        s += 8;
-        len -= 8;
-    }
-
-    // 32-bit (DWORD) Copy - Remainder
-    if (len >= 4) {
-        *(uint32_t *)d = *(const uint32_t *)s;
-        d += 4;
-        s += 4;
-        len -= 4;
-    }
-
-    // 16-bit (WORD) Copy - Remainder
-    if (len >= 2) {
-        *(uint16_t *)d = *(const uint16_t *)s;
-        d += 2;
-        s += 2;
-        len -= 2;
-    }
-
-    // Final Byte
-    if (len > 0) {
-        *d = *s;
-    }
-}
-
 static inline ChannelOffset decode_dram_addr(uint32_t off)
 {
     const DramSysctrlCashe &c = dramSysctrlCashe;
@@ -334,58 +280,6 @@ static void simStepCycles(uint32_t cycles)
 {
     sim_step[0](cycles);
     sim_step[1](cycles);
-}
-
-static int parse_mmio_mbox_msg(MmioUserMsg &msg, DdrMbox *mbox, uint32_t *event_notify)
-{
-    const uint32_t addr = static_cast<uint32_t>(msg.addr) - DDR_MBOX_OFFSET;
-    const uint32_t ch = addr >> MBOX_SHIFT;
-    const uint32_t off = addr & MBOX_MASK;
-    const uint32_t idx = off >> 2;
-    const uint32_t size = static_cast<uint32_t>(msg.size);
-
-    auto *mbox_ptr = reinterpret_cast<uint8_t *>(&mbox[ch]);
-
-    if (msg.op == MMIO_USER_WRITE) {
-        mbox[ch].dirty_bm |= BIT(idx);
-        switch (off) {
-        case DDR_CTRL_REG:
-            copy_u64(mbox_ptr + off, &msg.data, size);
-            if (mbox[ch].ctrl == DDR_CTRL_START_TRAIN) {
-                mbox[ch].status = DDR_STATUS_BUSY;
-                event_notify[ch] |= EVT_DDR_START_TRAIN;
-                LOG_DDR_INFO("Doorbell channel %u START_TRAIN latched (BUSY=1)", ch);
-            } else if (mbox[ch].status & DDR_STATUS_TRAIN_DONE) {
-                event_notify[ch] |= EVT_DDR_CTRL_UPDATE;
-                LOG_DDR_INFO("Control update to channel %u 0x%08x (TRAIN_DONE=1, BUSY=0)", ch, mbox[ch].ctrl);
-            }
-            break;
-        case DDR_STATUS_REG:
-            // Status is RO from guest firmware; ignore writes (or support W1C if needed)
-            break;
-        case DDR_CONFIG_REG:
-            copy_u64(mbox_ptr + off, &msg.data, size);
-            event_notify[ch] |= EVT_DDR_CFG_UPDATE;
-            // clang-format off
-            LOG_DDR_INFO("Config channel %u set to 0x%08x (mem_type=%u, corner=%u)",
-                ch, mbox[ch].config, DDR_GET_MEM_TYPE(mbox[ch].config), DDR_GET_PROCESS_CORNER(mbox[ch].config));
-            // clang-format on
-            break;
-        case DDR_DIRTY_REG:
-            // W1C (Write-1-to-Clear) from guest firmware if needed
-            break;
-        default:
-            // Generic write to mbox.data (e.g. stage_mask, MR overrides, etc.)
-            copy_u64(mbox_ptr + off, &msg.data, size);
-            break;
-        }
-    }
-
-    if (msg.op == MMIO_USER_READ) {
-        msg.data = 0;
-        copy_u64(&msg.data, mbox_ptr + off, size);
-    }
-    return ch;
 }
 
 void dispatch_to_lpddr5_mode_register(int ch, int mr)
@@ -482,13 +376,7 @@ int main(int argc, char **argv)
                 const uint32_t idx = off >> 2;
                 dispatch_to_lpddr5_mode_register(chl, idx);
             } else if (msg.addr >= DDR_MEM_OFFSET && msg.addr < DDR_MEM_OFFSET + DDR_MEM_APERTURE_SIZE) {
-                uint32_t            off = static_cast<uint32_t>(msg.addr) - DDR_MEM_OFFSET;
-                const ChannelOffset slice = decode_dram_addr(off);
-                if (msg.op == MMIO_USER_WRITE) {
-                    axiWriteLiteDram(slice.ch, slice.off, msg.data, msg.size);
-                } else {
-                    msg.data = axiReadLiteDram(slice.ch, slice.off, msg.size);
-                }
+                parse_mmio_dram_msg(msg);
             } else {
                 LOG_SIM_WARNING("Unmapped MMIO offset 0x%08X", msg.addr);
             }
@@ -532,4 +420,151 @@ static void sync_sysctrl_cache()
     constexpr uint32_t default_contig_sh = __builtin_ctz(DDR_MEM_APERTURE_SIZE) - __builtin_ctz(DDR_NUM_CHANNELS);
     dramSysctrlCashe.contig_sh = (r.contig_shift_log2 > 0U) ? r.contig_shift_log2 : default_contig_sh;
     dramSysctrlCashe.contig_mask = (1U << dramSysctrlCashe.contig_sh) - 1U;
+}
+
+static int parse_mmio_mbox_msg(MmioUserMsg &msg, DdrMbox *mbox, uint32_t *event_notify)
+{
+    const uint32_t addr = static_cast<uint32_t>(msg.addr) - DDR_MBOX_OFFSET;
+    const uint32_t ch = addr >> MBOX_SHIFT;
+    const uint32_t off = addr & MBOX_MASK;
+    const uint32_t idx = off >> 2;
+    const uint32_t size = static_cast<uint32_t>(msg.size);
+
+    auto *mbox_ptr = reinterpret_cast<uint8_t *>(&mbox[ch]);
+
+    if (msg.op == MMIO_USER_WRITE) {
+        mbox[ch].dirty_bm |= BIT(idx);
+        switch (off) {
+        case DDR_CTRL_REG:
+            copy_u64(mbox_ptr + off, &msg.data, size);
+            if (mbox[ch].ctrl == DDR_CTRL_START_TRAIN) {
+                mbox[ch].status = DDR_STATUS_BUSY;
+                event_notify[ch] |= EVT_DDR_START_TRAIN;
+                LOG_DDR_INFO("Doorbell channel %u START_TRAIN latched (BUSY=1)", ch);
+            } else if (mbox[ch].status & DDR_STATUS_TRAIN_DONE) {
+                event_notify[ch] |= EVT_DDR_CTRL_UPDATE;
+                LOG_DDR_INFO("Control update to channel %u 0x%08x (TRAIN_DONE=1, BUSY=0)", ch, mbox[ch].ctrl);
+            }
+            break;
+        case DDR_STATUS_REG:
+            // Status is RO from guest firmware; ignore writes (or support W1C if needed)
+            break;
+        case DDR_CONFIG_REG:
+            copy_u64(mbox_ptr + off, &msg.data, size);
+            event_notify[ch] |= EVT_DDR_CFG_UPDATE;
+            // clang-format off
+            LOG_DDR_INFO("Config channel %u set to 0x%08x (mem_type=%u, corner=%u)",
+                ch, mbox[ch].config, DDR_GET_MEM_TYPE(mbox[ch].config), DDR_GET_PROCESS_CORNER(mbox[ch].config));
+            // clang-format on
+            break;
+        case DDR_DIRTY_REG:
+            // W1C (Write-1-to-Clear) from guest firmware if needed
+            break;
+        default:
+            // Generic write to mbox.data (e.g. stage_mask, MR overrides, etc.)
+            copy_u64(mbox_ptr + off, &msg.data, size);
+            break;
+        }
+    }
+
+    if (msg.op == MMIO_USER_READ) {
+        msg.data = 0;
+        copy_u64(&msg.data, mbox_ptr + off, size);
+    }
+    return ch;
+}
+
+static void parse_mmio_dram_msg(MmioUserMsg &msg)
+{
+    const uint32_t off = static_cast<uint32_t>(msg.addr) - DDR_MEM_OFFSET;
+    const uint32_t size = static_cast<uint32_t>(msg.size);
+    const uint32_t in_stripe = off & dramSysctrlCashe.stripe_mask;
+    const uint32_t stripe_size = 1U << dramSysctrlCashe.stripe_sh;
+
+    // Fast path: access fits completely within a single stripe (or CONTIGUOUS/NONE mode)
+    if (dramSysctrlCashe.reg.interleave_mode == DDR_INTERLEAVE_NONE ||
+        dramSysctrlCashe.reg.interleave_mode == DDR_INTERLEAVE_CONTIGUOUS ||
+        (in_stripe + size) <= stripe_size) {
+        const ChannelOffset slice = decode_dram_addr(off);
+        if (msg.op == MMIO_USER_WRITE) {
+            axiWriteLiteDram(slice.ch, slice.off, msg.data, msg.size);
+        } else {
+            msg.data = axiReadLiteDram(slice.ch, slice.off, msg.size);
+        }
+        return;
+    }
+
+    const uint32_t      lo_bytes = stripe_size - in_stripe;
+    const uint32_t      hi_bytes = size - lo_bytes;
+    const ChannelOffset lo_slice = decode_dram_addr(off);
+    const ChannelOffset hi_slice = decode_dram_addr(off + lo_bytes);
+
+    if (msg.op == MMIO_USER_WRITE) {
+        const uint64_t lo_mask = (1ULL << (lo_bytes * 8U)) - 1ULL;
+        const uint64_t lo_val = msg.data & lo_mask;
+        const uint64_t hi_val = msg.data >> (lo_bytes * 8U);
+        axiWriteLiteDram(lo_slice.ch, lo_slice.off, lo_val, lo_bytes);
+        axiWriteLiteDram(hi_slice.ch, hi_slice.off, hi_val, hi_bytes);
+    } else {
+        const uint64_t lo_val = axiReadLiteDram(lo_slice.ch, lo_slice.off, lo_bytes);
+        const uint64_t hi_val = axiReadLiteDram(hi_slice.ch, hi_slice.off, hi_bytes);
+        msg.data = lo_val | (hi_val << (lo_bytes * 8U));
+    }
+}
+
+static void copy_u64(void *dst, const void *src, uint32_t len)
+{
+    uint8_t       *d = (uint8_t *)dst;
+    const uint8_t *s = (const uint8_t *)src;
+
+    uint32_t misalign = (uint32_t)((uintptr_t)d & 0x7U);
+    uint32_t align_bytes = (8U - misalign) & 0x7U;
+
+    if (align_bytes > 0U && align_bytes <= len) {
+        if (align_bytes & 1U) {
+            *d = *s;
+            d += 1;
+            s += 1;
+        }
+        if (align_bytes & 2U) {
+            *(uint16_t *)d = *(const uint16_t *)s;
+            d += 2;
+            s += 2;
+        }
+        if (align_bytes & 4U) {
+            *(uint32_t *)d = *(const uint32_t *)s;
+            d += 4;
+            s += 4;
+        }
+        len -= align_bytes;
+    }
+
+    // 64-bit (QWORD) Copy - High Speed
+    while (len >= 8) {
+        *(uint64_t *)d = *(const uint64_t *)s;
+        d += 8;
+        s += 8;
+        len -= 8;
+    }
+
+    // 32-bit (DWORD) Copy - Remainder
+    if (len >= 4) {
+        *(uint32_t *)d = *(const uint32_t *)s;
+        d += 4;
+        s += 4;
+        len -= 4;
+    }
+
+    // 16-bit (WORD) Copy - Remainder
+    if (len >= 2) {
+        *(uint16_t *)d = *(const uint16_t *)s;
+        d += 2;
+        s += 2;
+        len -= 2;
+    }
+
+    // Final Byte
+    if (len > 0) {
+        *d = *s;
+    }
 }

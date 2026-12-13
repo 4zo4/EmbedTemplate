@@ -35,7 +35,8 @@ int test_sysctrl_mmio(char *args)
     return (r0 == 0x12345678U && r1 == 0xCAFEBABEU) ? 0 : -1;
 }
 
-static int test_sysctrl_ddr_interleaving(void);
+static int test_sysctrl_ddr_interleaving(volatile DdrSysctrl *sysctrl, volatile uint32_t *dram);
+static int test_sysctrl_ddr_cross_stripe_split(volatile DdrSysctrl *sysctrl, uint8_t mode, const char *mode_name);
 
 int test_sysctrl_ddr(char *args)
 {
@@ -49,26 +50,85 @@ int test_sysctrl_ddr(char *args)
 
     for (uint32_t n = 0; n < DDR_NUM_CHANNELS; n++) {
         for (uint32_t j = 0; j < sizeof(profile) / sizeof(profile[0]); j++) {
-            LOG_SYSCTRL_TEST_INFO("[DDR] Configuring %s(%u) channel %d profile %s(%u) and kicking training...", ddr_cfg[n].mem_name, ddr_cfg[n].mem_type, ddr_cfg[n].ch, profile_names[j], profile[j]);
+            // clang-format off
+            LOG_SYSCTRL_TEST_INFO("[DDR] Configuring %s(%u) channel %d profile %s(%u) and kicking training...",
+                ddr_cfg[n].mem_name, ddr_cfg[n].mem_type, ddr_cfg[n].ch, profile_names[j], profile[j]);
+            // clang-format on
             int ret = init_ddr_and_test(ddr_cfg[n].ch, ddr_cfg[n].mem_type, profile[j], 20); // Test each corner profile at 20°C
             if (ret != 0) {
                 rc = ret;
-                LOG_SYSCTRL_TEST_ERROR("[DDR] DRAM initialization and test failed for %s(%u) profile=%s(%u) with rc=%d", ddr_cfg[n].mem_name, ddr_cfg[n].mem_type, ddr_cfg[n].ch, profile[j], ret);
+                // clang-format off
+                LOG_SYSCTRL_TEST_ERROR("[DDR] DRAM initialization and test failed for %s(%u) profile=%s(%u) with rc=%d",
+                    ddr_cfg[n].mem_name, ddr_cfg[n].mem_type, ddr_cfg[n].ch, profile[j], ret);
+                // clang-format on
             }
         }
     }
 
     if (rc == 0) {
-        rc = test_sysctrl_ddr_interleaving();
+        volatile DdrSysctrl *sysctrl = (volatile DdrSysctrl *)(MMIO_USER_BASE + DDR_SYSCTRL_OFFSET);
+        volatile uint32_t   *dram = (volatile uint32_t *)(MMIO_USER_BASE + DDR_MEM_OFFSET);
+
+        rc += test_sysctrl_ddr_interleaving(sysctrl, dram);
+        rc += test_sysctrl_ddr_cross_stripe_split(sysctrl, DDR_INTERLEAVE_CACHELINE_64, "CACHELINE_64");
+        rc += test_sysctrl_ddr_cross_stripe_split(sysctrl, DDR_INTERLEAVE_XOR_HASH, "XOR_HASH");
     }
     return rc;
 }
 
-static int test_sysctrl_ddr_interleaving(void)
+static int test_sysctrl_ddr_cross_stripe_split(volatile DdrSysctrl *sysctrl, uint8_t mode, const char *mode_name)
 {
-    volatile DdrSysctrl *sysctrl = (volatile DdrSysctrl *)(MMIO_USER_BASE + DDR_SYSCTRL_OFFSET);
-    volatile uint32_t   *dram = (volatile uint32_t *)(MMIO_USER_BASE + DDR_MEM_OFFSET);
+    volatile uint8_t *dram_u8 = (volatile uint8_t *)(MMIO_USER_BASE + DDR_MEM_OFFSET);
 
+    sysctrl->stripe_shift_log2 = 6U; /* 64B stripe boundary at 0x40 */
+    sysctrl->interleave_mode = mode;
+
+    /* 1. 64-bit write/read at offset 0x3C (4 bytes in stripe 0 [0x3C..0x3F], 4 bytes in stripe 1 [0x40..0x43]) */
+    const uint64_t pat64 = 0x11223344AABBCCDDU;
+    *(volatile uint64_t *)(dram_u8 + 0x3CU) = pat64;
+    uint64_t got64 = *(volatile uint64_t *)(dram_u8 + 0x3CU);
+    if (got64 != pat64) {
+        // clang-format off
+        LOG_SYSCTRL_TEST_ERROR("[DDR] %s 64-bit cross-stripe mismatch exp=0x%016llx got=0x%016llx",
+            mode_name, (unsigned long long)pat64, (unsigned long long)got64);
+        // clang-format on
+        return -1;
+    }
+
+    /* 2. Byte-level check across the 0x40 seam to verify little-endian byte ordering across channels */
+    for (uint32_t b = 0; b < 8U; b++) {
+        uint8_t exp_b = (uint8_t)((pat64 >> (b * 8U)) & 0xFFU);
+        uint8_t got_b = dram_u8[0x3CU + b];
+        if (got_b != exp_b) {
+            LOG_SYSCTRL_TEST_ERROR("[DDR] %s seam byte[%u] mismatch exp=0x%02x got=0x%02x", mode_name, b, exp_b, got_b);
+            return -1;
+        }
+    }
+
+    /* 3. 32-bit write/read at odd offset 0x3D (3 bytes in stripe 0 [0x3D..0x3F], 1 byte in stripe 1 [0x40]) */
+    const uint32_t pat32 = 0xDEADBEEFU;
+    *(volatile uint32_t *)(dram_u8 + 0x3DU) = pat32;
+    uint32_t got32 = *(volatile uint32_t *)(dram_u8 + 0x3DU);
+    if (got32 != pat32) {
+        LOG_SYSCTRL_TEST_ERROR("[DDR] %s 32-bit odd cross-stripe mismatch exp=0x%08x got=0x%08x", mode_name, pat32, got32);
+        return -1;
+    }
+
+    /* 4. 16-bit write/read at offset 0x3F (1 byte in stripe 0 [0x3F], 1 byte in stripe 1 [0x40]) */
+    const uint16_t pat16 = 0xCAFEU;
+    *(volatile uint16_t *)(dram_u8 + 0x3FU) = pat16;
+    uint16_t got16 = *(volatile uint16_t *)(dram_u8 + 0x3FU);
+    if (got16 != pat16) {
+        LOG_SYSCTRL_TEST_ERROR("[DDR] %s 16-bit cross-stripe mismatch exp=0x%04x got=0x%04x", mode_name, pat16, got16);
+        return -1;
+    }
+
+    LOG_SYSCTRL_TEST_INFO("[DDR] %s cross-stripe split PASS (16/32/64-bit across 0x40 seam)", mode_name);
+    return 0;
+}
+
+static int test_sysctrl_ddr_interleaving(volatile DdrSysctrl *sysctrl, volatile uint32_t *dram)
+{
     const uint32_t num_ch = DDR_NUM_CHANNELS;
     const uint32_t ch_mask = num_ch - 1U;
     const uint32_t k = (uint32_t)__builtin_ctz(num_ch);
