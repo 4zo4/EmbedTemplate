@@ -34,6 +34,11 @@ extern "C" {
 #include "generated/sdram_phy.h"
 }
 
+static_assert(IS_POW2(DDR_SYSCTRL_BYTE_SIZE), "DDR_SYSCTRL_BYTE_SIZE must be a power of 2");
+static_assert(IS_POW2(DDR_MBOX_BYTE_SIZE), "DDR_MBOX_BYTE_SIZE must be a power of 2");
+static_assert(IS_POW2(DDR_MR_BYTE_SIZE), "DDR_MR_BYTE_SIZE must be a power of 2");
+static_assert(IS_POW2(DDR_MEM_APERTURE_SIZE), "DDR_MEM_APERTURE_SIZE must be a power of 2");
+
 struct ChannelOffset {
     uint32_t ch;
     uint32_t off;
@@ -61,7 +66,7 @@ struct DramSysctrlCashe {
     uint32_t   contig_mask;
 };
 
-static_assert(DDR_NUM_CHANNELS > 0 && (DDR_NUM_CHANNELS & (DDR_NUM_CHANNELS - 1)) == 0, "DDR_NUM_CHANNELS must be a power of 2");
+static_assert(IS_POW2(DDR_NUM_CHANNELS), "DDR_NUM_CHANNELS must be a power of 2");
 
 // Logging Macros for Simulation specific System-Level Messages
 #define LOG_SIM_CRITICAL(...) LOG_ENTITY_CRITICAL(ID_SYS(ENT_SIM), __VA_ARGS__)
@@ -84,6 +89,11 @@ static struct DramSysctrlCashe dramSysctrlCashe{
     .contig_sh = 25U, // Default 32MB/ch (256MB / 8ch)
     .contig_mask = (1U << 25U) - 1U,
 };
+
+constexpr uint32_t MR_MASK = DDR_MR_BYTE_SIZE - 1U;
+constexpr uint32_t MR_SHIFT = __builtin_ctz(DDR_MR_BYTE_SIZE);
+constexpr uint32_t MBOX_MASK = DDR_MBOX_BYTE_SIZE - 1U;
+constexpr uint32_t MBOX_SHIFT = __builtin_ctz(DDR_MBOX_BYTE_SIZE);
 
 std::string get_vcd_path(const char *waveform_name)
 {
@@ -329,8 +339,8 @@ static void simStepCycles(uint32_t cycles)
 static int parse_mmio_mbox_msg(MmioUserMsg &msg, DdrMbox *mbox, uint32_t *event_notify)
 {
     const uint32_t addr = static_cast<uint32_t>(msg.addr) - DDR_MBOX_OFFSET;
-    const uint32_t ch = addr / DDR_MBOX_BYTE_SIZE;
-    const uint32_t off = addr % DDR_MBOX_BYTE_SIZE;
+    const uint32_t ch = addr >> MBOX_SHIFT;
+    const uint32_t off = addr & MBOX_MASK;
     const uint32_t idx = off >> 2;
     const uint32_t size = static_cast<uint32_t>(msg.size);
 
@@ -467,8 +477,8 @@ int main(int argc, char **argv)
                 ch = parse_mmio_mbox_msg(msg, mbox, event_notify);
             } else if (msg.addr >= DDR_MR_OFFSET && msg.addr < DDR_MR_OFFSET + DDR_MR_APERTURE_SIZE) {
                 const uint32_t addr = static_cast<uint32_t>(msg.addr) - DDR_MR_OFFSET;
-                const uint32_t chl = addr / DDR_MR_BYTE_SIZE;
-                const uint32_t off = addr % DDR_MR_BYTE_SIZE;
+                const uint32_t chl = addr >> MR_SHIFT;
+                const uint32_t off = addr & MR_MASK;
                 const uint32_t idx = off >> 2;
                 dispatch_to_lpddr5_mode_register(chl, idx);
             } else if (msg.addr >= DDR_MEM_OFFSET && msg.addr < DDR_MEM_OFFSET + DDR_MEM_APERTURE_SIZE) {

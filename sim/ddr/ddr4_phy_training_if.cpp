@@ -51,6 +51,17 @@ static inline void topEval(int ch)
     ddr4[ch].sim_time += 5;
 }
 
+static inline void stepChannelCycles(int ch, uint32_t cycles)
+{
+    Vdram_sim *t = ddr4[ch].top;
+    for (uint32_t c = 0; c < cycles; c++) {
+        t->clk = 0;
+        topEval(ch);
+        t->clk = 1;
+        topEval(ch);
+    }
+}
+
 static void simStepCycles(uint32_t cycles)
 {
     for (uint32_t c = 0; c < cycles; c++) {
@@ -83,7 +94,7 @@ void init_axi(int ch)
      */
     sdram_dfii_control_write(dfii_flags);
     ddrctrl_init_done_write(1);
-    simStepCycles(20);
+    stepChannelCycles(ch, 20);
     LOG_DDR_INFO("LiteDRAM AXI controller initialized on channel %d", ch);
 }
 
@@ -156,13 +167,13 @@ extern "C" uint32_t csr_read_simple(unsigned long addr)
 
     uint32_t timeout = 1000;
     do {
-        simStepCycles(1);
+        stepChannelCycles(active_ddr4_ch, 1);
     } while (!top->wb_ctrl_ack && --timeout);
 
     uint32_t val = top->wb_ctrl_dat_r;
     top->wb_ctrl_cyc = 0;
     top->wb_ctrl_stb = 0;
-    simStepCycles(1);
+    stepChannelCycles(active_ddr4_ch, 1);
     return val;
 }
 
@@ -180,13 +191,13 @@ extern "C" void csr_write_simple(uint32_t val, unsigned long addr)
 
     uint32_t timeout = 1000;
     do {
-        simStepCycles(1);
+        stepChannelCycles(active_ddr4_ch, 1);
     } while (!top->wb_ctrl_ack && --timeout);
 
     top->wb_ctrl_cyc = 0;
     top->wb_ctrl_stb = 0;
     top->wb_ctrl_we = 0;
-    simStepCycles(1);
+    stepChannelCycles(active_ddr4_ch, 1);
 }
 
 extern "C" void cdelay(int i)
@@ -267,7 +278,7 @@ void axiWriteLiteDram(int ch, uint32_t offset, uint64_t val, uint32_t size)
     }
 
     // Flush LiteDRAMNativePortConverter partial-line buffer with awvalid=0
-    simStepCycles(64);
+    stepChannelCycles(ch, 64);
 }
 
 uint64_t axiReadLiteDram(int ch, uint32_t offset, uint32_t size)

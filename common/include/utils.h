@@ -11,6 +11,7 @@
 #define MIN2(a, b) ((a) < (b) ? (a) : (b))
 #define MAX2(a, b) ((a) > (b) ? (a) : (b))
 
+#define IS_POW2(x) (((x) > 0U) && (((x) & ((x) - 1U)) == 0U))
 #if defined(__GNUC__) || defined(__clang__)
 #define POW2(n) ((n) <= 1 ? 2 : 1u << (32 - __builtin_clz((n) - 1)))
 #define LOWEST_BIT(mask) __builtin_ctz(mask)
