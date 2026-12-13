@@ -37,6 +37,7 @@ int test_sysctrl_mmio(char *args)
 
 static int test_sysctrl_ddr_interleaving(volatile DdrSysctrl *sysctrl, volatile uint32_t *dram);
 static int test_sysctrl_ddr_cross_stripe_split(volatile DdrSysctrl *sysctrl, uint8_t mode, const char *mode_name);
+static int test_sysctrl_ddr_lpddr5_mode_register(void);
 
 int test_sysctrl_ddr(char *args)
 {
@@ -72,6 +73,7 @@ int test_sysctrl_ddr(char *args)
         rc += test_sysctrl_ddr_interleaving(sysctrl, dram);
         rc += test_sysctrl_ddr_cross_stripe_split(sysctrl, DDR_INTERLEAVE_CACHELINE_64, "CACHELINE_64");
         rc += test_sysctrl_ddr_cross_stripe_split(sysctrl, DDR_INTERLEAVE_XOR_HASH, "XOR_HASH");
+        rc += test_sysctrl_ddr_lpddr5_mode_register();
     }
     return rc;
 }
@@ -221,6 +223,51 @@ static int test_sysctrl_ddr_interleaving(volatile DdrSysctrl *sysctrl, volatile 
 
     /* Restore default CACHELINE_64 mode for normal system operation */
     sysctrl->interleave_mode = DDR_INTERLEAVE_CACHELINE_64;
+    return 0;
+}
+
+typedef union {
+    struct __attribute__((__packed__)) {
+        uint8_t refresh_multiplier : 5;
+        uint8_t zquf : 1;
+        uint8_t zq_initiator : 1;
+        uint8_t tuf : 1;
+    } f;
+    uint8_t all;
+} lpddr5_mr_map_R_MR4_t;
+
+#define MR_REG(ch, idx) (*(volatile uint8_t *)(MMIO_USER_BASE + DDR_MR_OFFSET + ((ch) * DDR_MR_BYTE_SIZE) + (idx)))
+#define MR4(ch) (*(volatile lpddr5_mr_map_R_MR4_t *)&MR_REG(ch, 4U))
+
+static int test_sysctrl_ddr_lpddr5_mode_register(void)
+{
+    int     ch = DDR_NUM_DDR4_CHANNELS;
+    int32_t temp_c = 85;
+    int32_t droop_mv = (temp_c > 25) ? (-((temp_c - 25) * 4) / 10) : 0;
+    lpddr5_notify_pvt_update(ch, temp_c, droop_mv); // system channel
+    lpddr5_mr_map_R_MR4_t m4 = MR4(0);              // Read MR4 from LPDDR5 channel 0
+    lpddr5_mr_map_R_MR4_t m4_2nd_read = MR4(0);     // 2nd read: TUF must auto-clear to 0 while refresh_multiplier remains 0x09
+    // clang-format off
+    LOG_SYSCTRL_TEST_INFO("[DDR] LPDDR5 channel %d (temp=%d°C) MR4=0x%02x (rm=0x%02x, zquf=%u, zq_init=%u, tuf=%u)",
+                          ch, temp_c, m4.all, m4.f.refresh_multiplier, m4.f.zquf, m4.f.zq_initiator, m4.f.tuf);
+    // clang-format on
+    /* At 85C, lpddr5_dram_model.sv sets refresh_multiplier = 5'b01001 (0x09 = 1x refresh) */
+    if (m4.f.refresh_multiplier != 0x09U) {
+        LOG_SYSCTRL_TEST_ERROR("[DDR] MR4 refresh_multiplier mismatch at temp=%d°C exp=0x09 got=0x%02x", temp_c, m4.f.refresh_multiplier);
+        return -1;
+    }
+    if (m4.f.tuf != 1U) {
+        LOG_SYSCTRL_TEST_ERROR("[DDR] MR4 TUF not set on refresh multiplier change at temp=%d°C (MR4=0x%02x)", temp_c, m4.all);
+        return -1;
+    }
+    // clang-format off
+    LOG_SYSCTRL_TEST_INFO("[DDR] LPDDR5 channel %d (temp=%d°C) 2nd MR4=0x%02x read (rm=0x%02x, tuf=%u)",
+                          ch, temp_c, m4_2nd_read.all, m4_2nd_read.f.refresh_multiplier, m4_2nd_read.f.tuf);
+    // clang-format on
+    if (m4_2nd_read.f.tuf != 0U || m4_2nd_read.f.refresh_multiplier != 0x09U) {
+        LOG_SYSCTRL_TEST_ERROR("[DDR] MR4 TUF did not auto-clear on 2nd read (exp=0x09 got=0x%02x)", m4_2nd_read.all);
+        return -1;
+    }
     return 0;
 }
 

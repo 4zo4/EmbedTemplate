@@ -239,6 +239,7 @@ int lpddr5_post_training(DdrMboxLpddr5 &mbox, int ch, uint32_t event_notify)
         if (mbox.ctrl & DDR_CTRL_RUN_PERIODIC_TRACK)
             mbox.ctrl &= ~DDR_CTRL_RUN_PERIODIC_TRACK;
 
+        pmu.Tick(2);
         pmu.RunPeriodicTracking();
         const auto &r = pmu.results();
         mbox.cur_wck2dqi_cnt = static_cast<uint16_t>(top->dbg_wck2dqi_cnt);
@@ -473,4 +474,19 @@ int dispatch_to_lpddr5(DdrMbox *mbox, int ch, uint32_t event_notify)
 {
     auto &lpddr5_mbox = *reinterpret_cast<DdrMboxLpddr5 *>(&mbox[ch]);
     return lpddr5_ops(lpddr5_mbox, get_sim_ch(ch), event_notify);
+}
+
+int dispatch_to_lpddr5_mode_register(int ch, uint32_t mr_addr, uint32_t *val, bool is_write)
+{
+    ddr_sim::Lpddr5TrainingCtrl &pmu = *ddr5[ch].pmu;
+
+    if (is_write) {
+        pmu.MRW(static_cast<uint8_t>(mr_addr), static_cast<uint8_t>(*val & 0xFFU));
+        LOG_DDR_INFO("LPDDR5 channel %d MRW MR%u 0x%02x", ddr5[ch].ch, mr_addr, *val & 0xFFU);
+    } else {
+        uint8_t rd = pmu.MRR(static_cast<uint8_t>(mr_addr));
+        *val = rd;
+        LOG_DDR_INFO("LPDDR5 channel %d MRR MR%u 0x%02x", ddr5[ch].ch, mr_addr, rd);
+    }
+    return 0;
 }

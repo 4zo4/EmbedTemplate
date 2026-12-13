@@ -282,12 +282,6 @@ static void simStepCycles(uint32_t cycles)
     sim_step[1](cycles);
 }
 
-void dispatch_to_lpddr5_mode_register(int ch, int mr)
-{
-    (void)ch;
-    (void)mr;
-}
-
 int main(int argc, char **argv)
 {
     bool        wait_mode = false;
@@ -373,8 +367,14 @@ int main(int argc, char **argv)
                 const uint32_t addr = static_cast<uint32_t>(msg.addr) - DDR_MR_OFFSET;
                 const uint32_t chl = addr >> MR_SHIFT;
                 const uint32_t off = addr & MR_MASK;
-                const uint32_t idx = off >> 2;
-                dispatch_to_lpddr5_mode_register(chl, idx);
+                if (msg.op == MMIO_USER_WRITE) {
+                    uint32_t val = static_cast<uint32_t>(msg.data);
+                    dispatch_to_lpddr5_mode_register(chl, off, &val, true);
+                } else {
+                    uint32_t val = 0;
+                    dispatch_to_lpddr5_mode_register(chl, off, &val, false);
+                    msg.data = val;
+                }
             } else if (msg.addr >= DDR_MEM_OFFSET && msg.addr < DDR_MEM_OFFSET + DDR_MEM_APERTURE_SIZE) {
                 parse_mmio_dram_msg(msg);
             } else {

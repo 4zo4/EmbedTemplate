@@ -10,6 +10,7 @@ void close_ddr4_top();
 void close_lpddr5_top();
 int  dispatch_to_ddr4(DdrMbox *mbox, int ch);
 int  dispatch_to_lpddr5(DdrMbox *mbox, int ch, uint32_t event_notify);
+int  dispatch_to_lpddr5_mode_register(int ch, uint32_t mr_addr, uint32_t *val, bool is_write);
 
 void     axiWriteLiteDram(int ch, uint32_t offset, uint64_t val, uint32_t size);
 uint64_t axiReadLiteDram(int ch, uint32_t offset, uint32_t size);

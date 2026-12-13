@@ -108,6 +108,26 @@ class Lpddr5TrainingCtrl {
     void     WriteFifo(uint32_t wr_word);
     uint32_t ReadFifo();
 
+    // Direct Mode Register Read/Write helpers (MA[6:0] -> OP[7:0])
+    void MRW(uint8_t addr, uint8_t data)
+    {
+        if (ops_.mrw) {
+            ops_.mrw(addr, data);
+        }
+    }
+
+    uint8_t MRR(uint8_t addr)
+    {
+        return ops_.mrr ? ops_.mrr(addr) : 0x00U;
+    }
+
+    void Tick(uint32_t cycles = 1U)
+    {
+        if (ops_.tick) {
+            ops_.tick(cycles);
+        }
+    }
+
     const Lpddr5TrainResults &results() const
     {
         return results_;

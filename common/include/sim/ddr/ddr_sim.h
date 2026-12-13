@@ -92,13 +92,13 @@ static_assert(sizeof(DdrMbox) == DDR_MBOX_BYTE_SIZE, "DDR Mbox struct size misma
 #define DDR_DATA(n) (DDR_DIRTY_REG + (1 + (n)) * sizeof(uint32_t))
 
 // LPDDR5 Mode Registers
-#define DDR_MR_SIZE (32U)
+#define DDR_MR_SIZE (16U)
 #define DDR_MR_BYTE_SIZE (DDR_MR_SIZE * sizeof(uint32_t))
 #define DDR_MR_APERTURE_SIZE (DDR_NUM_LPDDR5_CHANNELS * DDR_MR_BYTE_SIZE)
 
 // LPDDR5 Mode Registers Map
 typedef struct {
-    uint32_t mr[DDR_MR_SIZE];
+    uint8_t mr[DDR_MR_BYTE_SIZE];
 } MR;
 
 static_assert(sizeof(MR) == DDR_MR_BYTE_SIZE, "DDR MR struct size mismatch");
@@ -108,6 +108,8 @@ static_assert(sizeof(MR) == DDR_MR_BYTE_SIZE, "DDR MR struct size mismatch");
 #define MMIO_USER_BASE (0x88000000UL)
 #endif
 
+// Note: The total MMIO aperture (DDR_MEM_OFFSET + DDR_MEM_APERTURE_SIZE) must fit within
+//       the QEMU mmio-user device window (e.g., -device mmio-user,...,base=0x88000000,size=0x40000000).
 #define DDR_SYSCTRL_OFFSET (0UL)
 #define DDR_MBOX_OFFSET (DDR_SYSCTRL_APERTURE_SIZE)
 #define DDR_MR_OFFSET (DDR_MBOX_OFFSET + DDR_MBOX_APERTURE_SIZE)

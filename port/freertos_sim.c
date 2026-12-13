@@ -231,7 +231,7 @@ static inline bool is_sim_suspended(void)
     return suspended & SIM_SUSPENDED;
 }
 
-#define DDR_CH_LPDDR5 1
+#define DDR_CH_LPDDR5 DDR_NUM_DDR4_CHANNELS
 void sim_start(void)
 {
     if (is_sim_suspended()) {
