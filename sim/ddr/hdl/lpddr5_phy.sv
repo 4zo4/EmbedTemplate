@@ -137,12 +137,12 @@ module lpddr5_phy
       dram_cbt_ca_valid  = trn_cbt_ca_valid;
       dram_cbt_ca_in     = trn_cbt_ca_in;
     end else begin
-      // Mission mode: route LiteDRAM controller traffic; block raw training cmds
-      dram_mrw_valid     = 1'b0;
-      dram_mrw_addr      = 7'd0;
-      dram_mrw_data      = 8'd0;
-      dram_mrr_valid     = 1'b0;
-      dram_mrr_addr      = 7'd0;
+      // Mission mode: route LiteDRAM controller traffic + runtime PMU/FW MRW/MRR commands
+      dram_mrw_valid     = trn_mrw_valid;
+      dram_mrw_addr      = trn_mrw_addr;
+      dram_mrw_data      = trn_mrw_data;
+      dram_mrr_valid     = trn_mrr_valid;
+      dram_mrr_addr      = trn_mrr_addr;
       dram_mpc_valid     = 1'b0;
       dram_mpc_op        = 8'd0;
       dram_wr_fifo_valid = ctrl_wr_valid;

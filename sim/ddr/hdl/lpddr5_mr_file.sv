@@ -259,8 +259,17 @@ module lpddr5_mr_file
     input logic [1:0] bank
   );
     logic [7:0] fsp_mask;
-    fsp_mask = get_fsp_bit_mask(addr);
-    return (mr_mem[bank][addr] & fsp_mask) | (mr_mem[0][addr] & ~fsp_mask);
+    case ({1'b0, addr})
+      MR_ADDR_MR29: return hw_ppr_res_banks; // Live PPR Resource Bank 0-7 (RO)
+      MR_ADDR_MR35: return hw_wck2dqi_cnt[7:0];
+      MR_ADDR_MR36: return hw_wck2dqi_cnt[15:8];
+      MR_ADDR_MR38: return hw_wck2dqo_cnt[7:0];
+      MR_ADDR_MR39: return hw_wck2dqo_cnt[15:8];
+      default: begin
+        fsp_mask = get_fsp_bit_mask(addr);
+        return (mr_mem[bank][addr] & fsp_mask) | (mr_mem[0][addr] & ~fsp_mask);
+      end
+    endcase
   endfunction
 
   // ---------------------------------------------------------------------------
