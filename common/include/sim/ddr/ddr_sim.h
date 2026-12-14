@@ -40,10 +40,11 @@ typedef struct __attribute__((packed)) {
 #define DDR_NUM_CHANNELS (DDR_NUM_DDR4_CHANNELS + DDR_NUM_LPDDR5_CHANNELS)
 
 typedef struct {
-    int         ch;
-    uint8_t     mem_type;
-    const char *mem_name;
+    int8_t  ch;
+    uint8_t mem_type;
 } ddr_cfg_t;
+
+static_assert(sizeof(ddr_cfg_t) == 2U, "DDR config struct size mismatch");
 
 // DDR Sysctrl
 #define DDR_SYSCTRL_SIZE (4U)
@@ -185,6 +186,8 @@ typedef enum {
 
 int  init_ddr_and_test(int ch, uint8_t mem_type, uint32_t corner_profile, int16_t ambient_c);
 void lpddr5_notify_pvt_update(int ch, int32_t temp_c, int32_t volt_droop_mv);
+
+const char *get_mem_name(int ch);
 
 extern const ddr_cfg_t ddr_cfg[]; // DDR configuration table
 

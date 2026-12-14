@@ -49,18 +49,18 @@ int test_sysctrl_ddr(char *args)
     const uint8_t profile[] = {DDR_PROCESS_CORNER_TT, DDR_PROCESS_CORNER_FF, DDR_PROCESS_CORNER_SS};
     const char   *profile_names[] = {"TT", "FF", "SS"};
 
-    for (uint32_t n = 0; n < DDR_NUM_CHANNELS; n++) {
+    for (int n = 0; n < DDR_NUM_CHANNELS; n++) {
         for (uint32_t j = 0; j < sizeof(profile) / sizeof(profile[0]); j++) {
             // clang-format off
-            LOG_SYSCTRL_TEST_INFO("[DDR] Configuring %s(%u) channel %d profile %s(%u) and kicking training...",
-                ddr_cfg[n].mem_name, ddr_cfg[n].mem_type, ddr_cfg[n].ch, profile_names[j], profile[j]);
+            LOG_SYSCTRL_TEST_INFO("[DDR] Configuring %s channel %d profile %s(%u) and kicking training...",
+                get_mem_name(ddr_cfg[n].ch), ddr_cfg[n].ch, profile_names[j], profile[j]);
             // clang-format on
             int ret = init_ddr_and_test(ddr_cfg[n].ch, ddr_cfg[n].mem_type, profile[j], 20); // Test each corner profile at 20°C
             if (ret != 0) {
                 rc = ret;
                 // clang-format off
                 LOG_SYSCTRL_TEST_ERROR("[DDR] DRAM initialization and test failed for %s(%u) profile=%s(%u) with rc=%d",
-                    ddr_cfg[n].mem_name, ddr_cfg[n].mem_type, ddr_cfg[n].ch, profile[j], ret);
+                    get_mem_name(ddr_cfg[n].ch), ddr_cfg[n].mem_type, ddr_cfg[n].ch, profile[j], profile_names[j], ret);
                 // clang-format on
             }
         }
