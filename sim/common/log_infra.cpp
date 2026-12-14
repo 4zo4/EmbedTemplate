@@ -2,6 +2,7 @@
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
+#include <unistd.h>
 
 #include "log.h"
 #include "log_marker.h"
@@ -10,7 +11,6 @@
 
 // prototypes without include file
 uint64_t get_timestamp48(void);
-void     log_formatter(uint8_t domain, uint8_t entity, uint8_t level, uint64_t ts, const char *log_msg, uint16_t len);
 
 #define MAX_DATA_SIZE 255
 
@@ -55,6 +55,69 @@ int log_is_dirty(void)
 void log_flash(log_writer_t writer)
 {
     // Implementation for flashing log data
+}
+
+static FILE *log_fp = nullptr;
+
+int log_file_open(const char *path)
+{
+    if (log_fp != nullptr) {
+        std::fclose(log_fp);
+        log_fp = nullptr;
+    }
+    if (path == nullptr || path[0] == '\0') {
+        return 0;
+    }
+    log_fp = std::fopen(path, "w");
+    if (log_fp == nullptr) {
+        return -1;
+    }
+    std::setvbuf(log_fp, nullptr, _IOLBF, 0);
+    return 0;
+}
+
+void log_file_close(void)
+{
+    if (log_fp != nullptr) {
+        std::fflush(log_fp);
+        std::fclose(log_fp);
+        log_fp = nullptr;
+    }
+}
+
+static void log_formatter(uint8_t domain, uint8_t entity, uint8_t level, uint64_t ts, const char *log_msg, uint16_t len)
+{
+    (void)len;
+
+    uint32_t us = static_cast<uint32_t>(ts % 1000000ULL);
+    uint32_t tsec = static_cast<uint32_t>(ts / 1000000ULL);
+    uint32_t sec = tsec % 60U;
+    uint32_t min = (tsec / 60U) % 60U;
+    uint32_t hour = (tsec / 3600U) % 24U;
+    uint32_t days = tsec / 86400U;
+
+    const char *dom_str = domain_name(domain, 1);
+    const char *ent_sep = entity ? ":" : "";
+    const char *ent_str = entity_name(entity, 1);
+    const char *lvl_str = level_name(level, 1);
+
+    // clang-format off
+    if (isatty(STDOUT_FILENO) != 0) {
+        const char *color = (domain == DOMAIN_SYS) ? UI_COLOR_YELLOW :
+                            (domain == DOMAIN_DEV) ? UI_COLOR_GREEN :
+                                                    UI_COLOR_CYAN;
+        std::printf("\033[2m[%03u:%02u:%02u:%02u.%06u]\033[0m%s[%s%s%s]\033[0m[%s] %s",
+            days, hour, min, sec, us, color, dom_str, ent_sep, ent_str, lvl_str, log_msg);
+    } else {
+        std::printf("[%03u:%02u:%02u:%02u.%06u][%s%s%s][%s] %s",
+            days, hour, min, sec, us, dom_str, ent_sep, ent_str, lvl_str, log_msg);
+    }
+
+    if (log_fp != nullptr) {
+        std::fprintf(log_fp, "[%03u:%02u:%02u:%02u.%06u][%s%s%s][%s] %s\n",
+            days, hour, min, sec, us, dom_str, ent_sep, ent_str, lvl_str, log_msg);
+    }
+    // clang-format on
 }
 
 static void log_dispatch(uint8_t domain, uint8_t entity, uint8_t level, const char *fmt, va_list args)

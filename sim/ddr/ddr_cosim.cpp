@@ -75,6 +75,8 @@ static_assert(IS_POW2(DDR_NUM_CHANNELS), "DDR_NUM_CHANNELS must be a power of 2"
 #define LOG_SIM_INFO(...) LOG_ENTITY_INFO(ID_SYS(ENT_SIM), __VA_ARGS__)
 #define LOG_SIM_DEBUG(...) LOG_ENTITY_DEBUG(ID_SYS(ENT_SIM), __VA_ARGS__)
 
+int         log_file_open(const char *path);
+void        log_file_close(void);
 void        init_ddr4_top(const volatile sig_atomic_t &terminated);
 static void sync_sysctrl_cache();
 static void parse_mmio_dram_msg(MmioUserMsg &msg);
@@ -131,13 +133,14 @@ static void installSignalHandlers()
 static void printUsage(const char *prog_name)
 {
     std::printf(
-        "Usage: %s [-h] [-w] [socket]\n"
-        "  Verilated DDR4/LPDDR5 QEMU mmio-user peripheral client\n"
+        "Usage: %s [-h] [-w] [-l <file>] [socket]\n"
+        "Verilated DDR4/LPDDR5 QEMU mmio-user peripheral client\n"
         "Positional arguments:\n"
-        "  socket      Path to /tmp/mmio_*.sock (auto-detected if omitted)\n"
+        "  socket                  Path to /tmp/mmio_*.sock (auto-detected if omitted)\n"
         "Options:\n"
-        "  -h, --help  Show this help message and exit\n"
-        "  -w, --wait  Wait for QEMU MMIO socket if not yet started\n",
+        "  -h, --help              Show this help message and exit\n"
+        "  -w, --wait              Wait for QEMU MMIO socket if not yet started\n"
+        "  -l, --log-file <file>   Write plain-text simulation logs to file\n",
         prog_name
     );
 }
@@ -286,6 +289,9 @@ int main(int argc, char **argv)
 {
     bool        wait_mode = false;
     std::string mmio_sock{};
+    std::string log_file{};
+
+    std::setvbuf(stdout, nullptr, _IOLBF, 0);
 
     for (int i = 1; i < argc; i++) {
         if (std::strcmp(argv[i], "-h") == 0 || std::strcmp(argv[i], "--help") == 0) {
@@ -293,6 +299,8 @@ int main(int argc, char **argv)
             return 0;
         } else if (std::strcmp(argv[i], "-w") == 0 || std::strcmp(argv[i], "--wait") == 0) {
             wait_mode = true;
+        } else if ((std::strcmp(argv[i], "-l") == 0 || std::strcmp(argv[i], "--log-file") == 0) && (i + 1 < argc)) {
+            log_file = argv[++i];
         } else if ((std::strcmp(argv[i], "--socket") == 0) && (i + 1 < argc)) {
             mmio_sock = argv[++i];
         } else if (argv[i][0] != '-') {
@@ -303,6 +311,10 @@ int main(int argc, char **argv)
             return 1;
         }
     }
+
+    if (!log_file.empty())
+        log_file_open(log_file.c_str());
+
     installSignalHandlers();
     log_set_level(DOMAIN_SYS, ENTITY_DDR, LOG_LEVEL_INFO);
     log_set_level(DOMAIN_SYS, ENTITY_SIM, LOG_LEVEL_INFO);
@@ -407,6 +419,7 @@ int main(int argc, char **argv)
     close_lpddr5_top();
     close_ddr4_top();
     LOG_SIM_INFO("DDR Sim terminated.");
+    log_file_close();
     return 0;
 }
 
