@@ -49,7 +49,6 @@ CPP_SOURCES = \
 	$(DDRSIM_DIR)/lpddr5_phy_training.cpp \
 	$(DDRSIM_DIR)/lpddr5_phy_training_if.cpp \
 	$(COMMON_SIM_DIR)/log_infra.cpp \
-	$(COMMON_SRC_DIR)/cli/cli_common.c \
 	$(COMMON_SRC_DIR)/lib/libc/posix_time.c \
 	$(COMMON_SRC_DIR)/diagnostic/logging/log_str.c
 
@@ -76,7 +75,7 @@ OFLAGS ?= $(if $(filter 1,$(ENABLE_DEBUG)),-g -O0,-O3)
 
 VFLAGS := $(NFLAGS)
 PHY_VFLAGS = $(strip -I$(DDRSIM_HDL_DIR) $(NFLAGS))
-CFLAGS = $(strip -fPIC -ffunction-sections -fdata-sections $(OFLAGS) $(INC_FLAGS) -I$(PHY_BUILD_DIR))
+CFLAGS = $(strip -fPIC -ffunction-sections -fdata-sections $(OFLAGS) $(INC_FLAGS) -I$(PHY_BUILD_DIR) -DLOG_DIR=$(LOG_DIR))
 LDFLAGS = -Wl,--gc-sections -lpthread
 
 ifeq ($(ENABLE_DEBUG),1)
@@ -89,8 +88,7 @@ ifeq ($(ENABLE_TRACE),1)
               -DTRACE_DDR4_CH=$(TRACE_DDR4_CH) \
               -DTRACE_LPDDR5_CH=$(TRACE_LPDDR5_CH) \
               -DWAVEFORM_NAME=$(WAVEFORM_NAME) \
-              -DPHY_WAVEFORM_NAME=$(PHY_WAVEFORM_NAME) \
-              -DLOG_DIR=$(LOG_DIR)
+              -DPHY_WAVEFORM_NAME=$(PHY_WAVEFORM_NAME)
 endif
 
 ifeq ($(ENABLE_TEST),1)

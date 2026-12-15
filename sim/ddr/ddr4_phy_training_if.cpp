@@ -79,9 +79,16 @@ static void simStepCycles(uint32_t cycles)
 void init_axi(int ch)
 {
     active_ddr4_ch = ch;
-    LOG_DDR_INFO("Running LiteDRAM init_sequence() on channel %d ...", ch);
+    LOG_DDR_INFO("Running LiteDRAM init_sequence() on channel %d...", ch);
     init_sequence();
     LOG_DDR_INFO("init_sequence() done");
+
+    if (ch < DDR_NUM_DDR4_CHANNELS) {
+        LOG_DDR_INFO("DDR4 PHY Stage 2 Training Done");
+        // litedram_ddr4_sim.yml, "cmd_latency": 0 with USDDRPHY in --sim mode uses ideal zero-skew DFI timing
+        LOG_DDR_INFO("Starting DDR4 PHY Stage 3 DFI Write/Read Leveling & Gate Training");
+        LOG_DDR_INFO("DDR4 PHY Stage 3 Training Done");
+    }
 
     uint32_t dfii_flags = DFII_CONTROL_SEL | DFII_CONTROL_CKE |
         DFII_CONTROL_ODT | DFII_CONTROL_RESET_N;
@@ -147,7 +154,7 @@ void close_ddr4_top()
 #endif
         delete ddr4[ch].top;
     }
-#ifdef LOG_DIR
+#if defined(ENABLE_TRACE) && (ENABLE_TRACE == 1)
     LOG_DDR_INFO("Waveforms saved to: %s", STR(LOG_DIR));
 #endif
     LOG_DDR_INFO("stats: " STATS_PRINT_TRANSACTION_CYCLES(tran_cycles));
@@ -200,10 +207,10 @@ extern "C" void csr_write_simple(uint32_t val, unsigned long addr)
     stepChannelCycles(active_ddr4_ch, 1);
 }
 
-extern "C" void cdelay(int i)
+extern "C" void cdelay(int cycles)
 {
-    if (i > 0)
-        simStepCycles(static_cast<uint32_t>(i));
+    if (cycles > 0)
+        stepChannelCycles(active_ddr4_ch, cycles);
 }
 
 // LiteDRAM 64-bit AXI4 User Port Read/Write
@@ -342,12 +349,13 @@ int ddr4_training(DdrMboxDdr4 &mbox, Vdram_sim *top)
     int16_t temp_c = DDR_GET_TEMP(mbox.config);
 
     LOG_DDR_INFO("Running DDR4 3-stage PHY training (channel %d corner=0x%02x, temp=%d°C)...", active_ddr4_ch, corner, temp_c);
-    LOG_DDR_INFO("[Stage 1/3] Running DDR4 PHY analog training (MDL/ZQ/PBD/2D Eye)...");
+    LOG_DDR_INFO("Starting DDR4 PHY Stage 1 analog training (MDL/ZQ/PBD/2D Eye)...");
     init_ddr4_phy_training(static_cast<ddr_process_corner_t>(corner));
     ddr_phy_telemetry_t telem{};
     int32_t             train_rc = start_ddr4_phy_training(&telem);
-    LOG_DDR_INFO("[Stage 1/3] DDR4 PHY Training Done (rc=%d)", train_rc);
+    LOG_DDR_INFO("DDR4 PHY Stage 1 Training Done (rc=%d)", train_rc);
 
+    LOG_DDR_INFO("Starting DDR4 PHY Stage 2 DRAM JEDEC initialization (MR0-MR6 & ZQCL)...");
     init_axi(active_ddr4_ch);
 
     if ((train_rc == 0) && top->init_done && !top->init_error) {

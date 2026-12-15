@@ -70,13 +70,13 @@ bool Lpddr5TrainingCtrl::RunTraining(uint32_t stage_mask)
     auto run_step = [&](uint32_t bit, auto fn, const char *name) -> bool {
         if ((stage_mask & bit) == 0)
             return true;
-        LOG_DDR_INFO("Starting PHY Training %s...", name);
+        LOG_DDR_INFO("Starting LPDDR5 PHY Training %s...", name);
         if (fn()) {
             results_.completed_stages |= bit;
             return true;
         }
         results_.failed_stages |= bit;
-        LOG_DDR_ERROR("PHY Training: %s failed!", name);
+        LOG_DDR_ERROR("LPDDR5 PHY Training: %s failed!", name);
         return false;
     };
 
@@ -139,7 +139,7 @@ bool Lpddr5TrainingCtrl::Stage2_CommandBusTraining()
         ops_.mrw(MR_ADDR_MR12, results_.ca_eye.center_vref & 0x7F);
     }
 
-    LOG_DDR_INFO("PHY Training CA 2D Eye: center=(tap=%u, vref=%u) width=%u height=%u", results_.ca_eye.center_tap, results_.ca_eye.center_vref, results_.ca_eye.eye_width, results_.ca_eye.eye_height);
+    LOG_DDR_INFO("LPDDR5 PHY Training CA 2D Eye: center=(tap=%u, vref=%u) width=%u height=%u", results_.ca_eye.center_tap, results_.ca_eye.center_vref, results_.ca_eye.eye_width, results_.ca_eye.eye_height);
     return results_.ca_eye.passed;
 }
 
@@ -172,7 +172,7 @@ bool Lpddr5TrainingCtrl::Stage3_Wck2CkLeveling()
         ops_.set_wck_tap(results_.wck_center_tap);
     }
 
-    LOG_DDR_INFO("PHY Training WCK2CK Leveling: %s (locked tap=%u)", results_.wck2ck_ok ? "PASS" : "FAIL", results_.wck_center_tap);
+    LOG_DDR_INFO("LPDDR5 PHY Training WCK2CK Leveling: %s (locked tap=%u)", results_.wck2ck_ok ? "PASS" : "FAIL", results_.wck_center_tap);
     return results_.wck2ck_ok;
 }
 

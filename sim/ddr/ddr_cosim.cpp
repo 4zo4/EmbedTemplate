@@ -100,17 +100,18 @@ constexpr uint32_t MR_SHIFT = __builtin_ctz(DDR_MR_BYTE_SIZE);
 constexpr uint32_t MBOX_MASK = DDR_MBOX_BYTE_SIZE - 1U;
 constexpr uint32_t MBOX_SHIFT = __builtin_ctz(DDR_MBOX_BYTE_SIZE);
 
-std::string get_vcd_path(const char *waveform_name)
+static std::string get_log_path(const std::string &filename)
 {
-    std::string filename = std::string(waveform_name) + ".vcd";
-#ifdef LOG_DIR
     std::filesystem::path dir(STR(LOG_DIR));
     std::error_code       ec;
     std::filesystem::create_directories(dir, ec);
     return (dir / filename).string();
-#else
-    return filename;
-#endif
+}
+
+std::string get_vcd_path(const char *waveform_name)
+{
+    std::string filename = std::string(waveform_name) + ".vcd";
+    return get_log_path(filename);
 }
 
 static void sigHandler(int sig)
@@ -140,7 +141,7 @@ static void printUsage(const char *prog_name)
         "Options:\n"
         "  -h, --help              Show this help message and exit\n"
         "  -w, --wait              Wait for QEMU MMIO socket if not yet started\n"
-        "  -l, --log-file <file>   Write plain-text simulation logs to file\n",
+        "  -l, --log-file <file>   Write simulation logs to file (default: logs/ddr_sim.log)\n",
         prog_name
     );
 }
@@ -202,8 +203,11 @@ static int connectMmioUds(const std::string &explicit_path, bool wait_mode)
         }
 
         if (!printed_wait) {
-            std::printf("Waiting for active QEMU MMIO socket %s (Ctrl+C to abort)...\n", explicit_path.empty() ? "/tmp/mmio_*.sock" : explicit_path.c_str());
+            // clang-format off
+            std::printf("Waiting for active QEMU MMIO socket %s (Ctrl+C to abort)...\n",
+                explicit_path.empty() ? "/tmp/mmio_*.sock" : explicit_path.c_str());
             std::fflush(stdout);
+            // clang-format on
             printed_wait = true;
         }
 
@@ -288,6 +292,7 @@ static void simStepCycles(uint32_t cycles)
 int main(int argc, char **argv)
 {
     bool        wait_mode = false;
+    bool        enable_log_file = false;
     std::string mmio_sock{};
     std::string log_file{};
 
@@ -299,8 +304,16 @@ int main(int argc, char **argv)
             return 0;
         } else if (std::strcmp(argv[i], "-w") == 0 || std::strcmp(argv[i], "--wait") == 0) {
             wait_mode = true;
-        } else if ((std::strcmp(argv[i], "-l") == 0 || std::strcmp(argv[i], "--log-file") == 0) && (i + 1 < argc)) {
-            log_file = argv[++i];
+        } else if (std::strcmp(argv[i], "-l") == 0 || std::strcmp(argv[i], "--log-file") == 0) {
+            enable_log_file = true;
+            if ((i + 1 < argc) && (argv[i + 1][0] != '-')) {
+                std::string_view           next_arg(argv[i + 1]);
+                constexpr std::string_view suffix(".sock");
+                const bool                 is_sock = (next_arg.size() >= suffix.size()) &&
+                    (next_arg.compare(next_arg.size() - suffix.size(), suffix.size(), suffix) == 0);
+                if (!is_sock)
+                    log_file = argv[++i];
+            }
         } else if ((std::strcmp(argv[i], "--socket") == 0) && (i + 1 < argc)) {
             mmio_sock = argv[++i];
         } else if (argv[i][0] != '-') {
@@ -312,8 +325,11 @@ int main(int argc, char **argv)
         }
     }
 
-    if (!log_file.empty())
+    if (enable_log_file) {
+        if (log_file.empty())
+            log_file = get_log_path("ddr_sim.log");
         log_file_open(log_file.c_str());
+    }
 
     installSignalHandlers();
     log_set_level(DOMAIN_SYS, ENTITY_DDR, LOG_LEVEL_INFO);

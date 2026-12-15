@@ -191,13 +191,13 @@ int lpddr5_post_training(DdrMboxLpddr5 &mbox, int ch, uint32_t event_notify)
         if (mbox.ctrl == DDR_CTRL_FIFO_WRITE_TRIG) {
             pmu.WriteFifo(mbox.fifo_wr_data);
             mbox.ctrl = 0U;
-            LOG_DDR_INFO("DFI/FIFO write (0x%08x)", mbox.fifo_wr_data);
+            LOG_DDR_INFO("LPDDR5 channel %d DFI/FIFO write (0x%08x)", ddr5[ch].ch, mbox.fifo_wr_data);
             return 0;
         }
         if (mbox.ctrl == DDR_CTRL_FIFO_READ_TRIG) {
             mbox.fifo_rd_data = pmu.ReadFifo();
             mbox.ctrl = 0U;
-            LOG_DDR_INFO("DFI/FIFO read (0x%08x)", mbox.fifo_rd_data);
+            LOG_DDR_INFO("LPDDR5 channel %d DFI/FIFO read (0x%08x)", ddr5[ch].ch, mbox.fifo_rd_data);
             return 0;
         }
     }
@@ -247,7 +247,7 @@ int lpddr5_post_training(DdrMboxLpddr5 &mbox, int ch, uint32_t event_notify)
         mbox.track_wr_offset = r.track_wr_offset;
         mbox.track_rd_offset = r.track_rd_offset;
         // clang-format off
-        LOG_DDR_INFO("PVT channel %d update dirty=0x%02x (temp=%d°C volt=%dmV, dcd=%d)",
+        LOG_DDR_INFO("LPDDR5 channel %d PVT update dirty=0x%02x (temp=%d°C volt=%dmV, dcd=%d)",
                      ddr5[ch].ch, pvt_dirty,
                      static_cast<int16_t>(top->temp_c),
                      static_cast<int8_t>(top->volt_delta_mv),
