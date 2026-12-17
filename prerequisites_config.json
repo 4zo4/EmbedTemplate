@@ -93,6 +93,29 @@
           "symlink": "tools/peakrdl"
         }
       ]
+    },
+    {
+      "id": "ddr",
+      "name": "LiteDRAM Toolset",
+      "description": "LiteDRAM toolset for generating, calibrating, and simulating configurable DRAM controllers and PHYs",
+      "packages": [
+        "pipx"
+      ],
+      "pipx_packages": [
+        {
+          "name": "litedram",
+          "inject": [
+            "liteeth",
+            "liteiclink",
+            "litescope",
+            "litepcie",
+            "litespi",
+            "litesata",
+            "git+https://github.com/litex-hub/pythondata-misc-tapcfg.git"
+          ]
+        }
+      ],
+      "repos": []
     }
   ]
 }
