@@ -2,7 +2,8 @@
   "default_paths": {
     "clone_tools_dir": "~/tools",
     "clone_os_dir": "~/kernel",
-    "clone_bsp_dir": "~/bsp"
+    "clone_bsp_dir": "~/bsp",
+    "clone_net_dir": "~/net"
   },
   "base_requirements": {
     "packages": [
@@ -20,10 +21,14 @@
       "libglib2.0-dev",
       "libpixman-1-dev",
       "libslirp-dev",
+      "meson",
       "ninja-build",
       "libjson-c-dev",
       "libcmocka-dev",
       "gcc-multilib",
+      "help2man",
+      "bison",
+      "flex",
       "libc6-dev-i386",
       "python3-venv",
       "python3-pip",
@@ -44,6 +49,8 @@
           }
         ]
       },
+      { "slug": "verilator/verilator", "id": "verilator", "type": "tools", "tag": "v5.050", "clone_depth": 1 },
+      { "slug": "nutanix/libvfio-user", "id": "libvfiouser", "type": "tools", "symlink": "third_party/lib/libvfio-user"},
       { "slug": "4zo4/FreeRTOS-Kernel", "id": "freertos", "dir": "freertos", "type": "os",
         "branch": "feature/embed_template_updates",
         "symlink": "third_party/os/freertos"
@@ -114,6 +121,29 @@
             "litesata",
             "git+https://github.com/litex-hub/pythondata-misc-tapcfg.git"
           ]
+        }
+      ]
+    },
+    {
+      "id": "wireless",
+      "name": "Wireless Stack (NimBLE & coreMQTT)",
+      "description": "Apache Mynewt NimBLE BLE stack and FreeRTOS coreMQTT client sources",
+      "repos": [
+        {
+          "id": "nimble",
+          "slug": "apache/mynewt-nimble",
+          "dir": "mynewt-nimble",
+          "type": "net",
+          "branch": "master",
+          "symlink": "third_party/net/nimble"
+        },
+        {
+          "id": "coremqtt",
+          "slug": "FreeRTOS/coreMQTT",
+          "dir": "coreMQTT",
+          "type": "net",
+          "branch": "main",
+          "symlink": "third_party/net/coremqtt"
         }
       ]
     }
