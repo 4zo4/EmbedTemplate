@@ -41,12 +41,17 @@
             "src": "tools/sim/qemu/mmio_user.c",
             "dst": "hw/misc/mmio_user.c"
           }
-        ] },
+        ]
+      },
       { "slug": "4zo4/FreeRTOS-Kernel", "id": "freertos", "dir": "freertos", "type": "os",
-        "branch": "feature/embed_template_updates" },
+        "branch": "feature/embed_template_updates",
+        "symlink": "third_party/os/freertos"
+      },
       { "slug": "TF-A/trusted-firmware-a", "id": "tfa", "dir": "tf-a", "type": "bsp", "tag": "v2.15.0",
         "branch": "master", "upstream_url": "https://git.trustedfirmware.org/TF-A/trusted-firmware-a.git",
-        "sparse": ["lib/libc", "include/lib/libc", "include/export"] }
+        "sparse": ["lib/libc", "include/lib/libc", "include/export"],
+        "symlink": "third_party/bsp/tf-a"
+      }
     ]
   },
   "scopes": [
@@ -84,7 +89,9 @@
       "description": "RDL (Register Description Language) processing tool",
       "packages": [],
       "repos": [
-        { "id": "peakrdl", "slug": "4zo4/PeakRDL-cheader", "dir": "peakrdl", "type": "tools", "branch": "feature/custom-templates" }
+        { "id": "peakrdl", "slug": "4zo4/PeakRDL-cheader", "dir": "peakrdl", "type": "tools", "branch": "feature/custom-templates",
+          "symlink": "tools/peakrdl"
+        }
       ]
     }
   ]
