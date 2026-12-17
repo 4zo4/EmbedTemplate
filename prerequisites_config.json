@@ -31,7 +31,8 @@
       "xterm",
       "x11-xserver-utils",
       "xfonts-base",
-      "xfonts-utils"
+      "xfonts-utils",
+      "pipx"
     ],
     "repos": [
       { "slug": "qemu/qemu", "id": "qemu", "type": "tools", "tag": "v11.1.0", "clone_depth": 1,
@@ -59,35 +60,38 @@
       "id": "arm_toolchain",
       "name": "ARM Toolchain",
       "description": "Compiler toolsets and C library support targets for ARM architectures",
-      "packages": ["gcc-arm-none-eabi", "binutils-arm-none-eabi", "libnewlib-arm-none-eabi"],
-      "repos": []
+      "packages": ["gcc-arm-none-eabi", "binutils-arm-none-eabi", "libnewlib-arm-none-eabi"]
     },
     {
       "id": "riscv_toolchain",
       "name": "RISC-V Toolchain",
       "description": "Compiler toolsets and C library support targets for RISC-V",
-      "packages": ["gcc-riscv64-unknown-elf", "picolibc-riscv64-unknown-elf"],
-      "repos": []
+      "packages": ["gcc-riscv64-unknown-elf", "picolibc-riscv64-unknown-elf"]
     },
     {
       "id": "networking",
       "name": "PCIe Co-Simulation Networking",
       "description": "Packet inspection tools, socket utilities, and virtualization interface dependencies",
-      "packages": ["tshark", "lsof", "wireshark", "python3-bpfcc", "bpfcc-tools"],
-      "repos": []
+      "packages": ["tshark", "lsof", "wireshark", "python3-bpfcc", "bpfcc-tools"]
     },
     {
       "id": "debug",
       "name": "Debug Tools",
       "description": "Cross-architecture debugging utilities",
-      "packages": ["gdb-multiarch", "gdbserver"],
-      "repos": []
+      "packages": ["gdb-multiarch", "gdbserver"]
     },
     {
       "id": "peakrdl",
       "name": "PeakRDL",
       "description": "RDL (Register Description Language) processing tool",
-      "packages": [],
+      "pipx_packages": [
+        {
+          "name": "peakrdl-cli",
+          "inject": [
+            "{tools_dir}/peakrdl"
+          ]
+        }
+      ],
       "repos": [
         { "id": "peakrdl", "slug": "4zo4/PeakRDL-cheader", "dir": "peakrdl", "type": "tools", "branch": "feature/custom-templates",
           "symlink": "tools/peakrdl"
@@ -98,9 +102,6 @@
       "id": "ddr",
       "name": "LiteDRAM Toolset",
       "description": "LiteDRAM toolset for generating, calibrating, and simulating configurable DRAM controllers and PHYs",
-      "packages": [
-        "pipx"
-      ],
       "pipx_packages": [
         {
           "name": "litedram",
@@ -114,8 +115,7 @@
             "git+https://github.com/litex-hub/pythondata-misc-tapcfg.git"
           ]
         }
-      ],
-      "repos": []
+      ]
     }
   ]
 }
