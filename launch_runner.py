@@ -17,12 +17,19 @@ import socket
 import select
 import termios
 import tty
-from tools.net.vfio_user_pkt_sniffer import (
+
+CACHE_DIR = os.path.expanduser("~/.cache/embed_workspace")
+if CACHE_DIR not in sys.path:
+    sys.path.insert(0, CACHE_DIR)
+from workspace_backend import (
+    load_json
+)
+from net.vfio_user_pkt_sniffer import (
     launch_wireshark,
     setup_log_directory,
-    resolve_absolute_paths,
+    resolve_workspace_paths,
     start_vfio_user_pkt_sniffer,
-    stop_vfio_user_pkt_sniffer,
+    stop_vfio_user_pkt_sniffer
 )
 
 @dataclass
@@ -53,18 +60,6 @@ class SessionContext:
                     sock.unlink(missing_ok=True)
                 except Exception:
                     pass
-
-def load_json(path):
-    if not os.path.exists(path):
-        return None
-
-    with open(path, "r") as f:
-        try:
-            return json.load(f)
-        except json.JSONDecodeError as e:
-            print(f"[⚠️] Error: Failed to parse '{path}'")
-            print(f"[⚠️] {path}:{e.lineno}:{e.colno}: {e.msg}")
-            sys.exit(1)
 
 def resolve_target_paths(target_chip, image_name):
     """Locate target firmware artifacts."""
@@ -282,7 +277,12 @@ def setup_pci_bridge(qemu_args: list[str], ctx: SessionContext) -> tuple[any, an
         print("\033[33m[Monitor] Warning: PCI-Bridge already run.\033[0m", flush=True)
         return None, None, None
 
-    project_root_abs, log_dir, pcap_file_path, slog_file_path = resolve_absolute_paths()
+    paths = resolve_workspace_paths(str(Path(__file__).resolve().parent))
+    project_root = paths["project_root"]
+    log_dir = paths["log_dir"]
+    blog_file_path = paths["backend_log"]
+    pcap_file_path = paths["pcap_file"]
+    slog_file_path = paths["sockdump_log"]
 
     blog_file_path = os.path.join(log_dir, "pcie_backend.log")
     bridge_log_files = [blog_file_path]
@@ -303,7 +303,7 @@ def setup_pci_bridge(qemu_args: list[str], ctx: SessionContext) -> tuple[any, an
         setup_log_directory(log_dir, sniffer_log_files, max_backups=2)
 
         sniffer_proc = start_vfio_user_pkt_sniffer(
-            project_root=project_root_abs,
+            project_root=project_root,
             pcap_file_path=pcap_file_path,
             slog_file_path=slog_file_path,
             socket_path=vfio_user_sock
