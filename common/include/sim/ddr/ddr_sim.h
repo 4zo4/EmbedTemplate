@@ -39,6 +39,10 @@ typedef struct __attribute__((packed)) {
 #endif
 #define DDR_NUM_CHANNELS (DDR_NUM_DDR4_CHANNELS + DDR_NUM_LPDDR5_CHANNELS)
 
+#define DDR_ALL_CHANNELS_MASK ((1U << DDR_NUM_CHANNELS) - 1U)
+#define DDR_DDR4_CHANNELS_MASK ((1U << DDR_NUM_DDR4_CHANNELS) - 1U)
+#define DDR_LPDDR5_CHANNELS_MASK (((1U << DDR_NUM_LPDDR5_CHANNELS) - 1U) << DDR_NUM_DDR4_CHANNELS)
+
 typedef struct {
     int8_t  ch;
     uint8_t mem_type;
@@ -184,7 +188,7 @@ typedef enum {
 #define DDR_MBOX_BASE (MMIO_USER_BASE + DDR_MBOX_OFFSET)
 #define DDR_SYSCTRL_BASE (MMIO_USER_BASE + DDR_SYSCTRL_OFFSET)
 
-int  init_ddr_and_test(int ch, uint8_t mem_type, uint32_t corner_profile, int16_t ambient_c);
+int  init_ddr(int ch, uint8_t mem_type, uint32_t corner_profile, int16_t ambient_c);
 void lpddr5_notify_pvt_update(int ch, int32_t temp_c, int32_t volt_droop_mv);
 
 const char *get_mem_name(int ch);

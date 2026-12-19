@@ -85,14 +85,23 @@ static void copy_u64(void *dst, const void *src, uint32_t len);
 
 volatile sig_atomic_t terminated = 0;
 void (*sim_step[2])(uint32_t){};
+constexpr uint32_t DEFAULT_STRIPE_SH = 6U; // Default 64B (2^6)
+constexpr uint32_t DEFAULT_CONTIG_SH =
+    __builtin_ctz(DDR_MEM_APERTURE_SIZE) - __builtin_ctz(DDR_NUM_CHANNELS);
 static struct DramSysctrlCashe dramSysctrlCashe{
-    .reg = {DDR_INTERLEAVE_XOR_HASH},
-    .k = __builtin_ctz(DDR_NUM_CHANNELS), // log2(DDR_NUM_CHANNELS)
+    .reg = {
+            .interleave_mode = DDR_INTERLEAVE_CONTIGUOUS,
+            .stripe_shift_log2 = DEFAULT_STRIPE_SH,
+            .contig_shift_log2 = DEFAULT_CONTIG_SH,
+            .reserved = 0U,
+            .pad = {0U, 0U, 0U},
+            },
+    .k = __builtin_ctz(DDR_NUM_CHANNELS),
     .ch_mask = DDR_NUM_CHANNELS - 1U,
-    .stripe_sh = 6U, // Default 64B (2^6)
-    .stripe_mask = 0x3FU,
-    .contig_sh = 25U, // Default 32MB/ch (256MB / 8ch)
-    .contig_mask = (1U << 25U) - 1U,
+    .stripe_sh = DEFAULT_STRIPE_SH,
+    .stripe_mask = (1U << DEFAULT_STRIPE_SH) - 1U,
+    .contig_sh = DEFAULT_CONTIG_SH,
+    .contig_mask = (1U << DEFAULT_CONTIG_SH) - 1U,
 };
 
 constexpr uint32_t MR_MASK = DDR_MR_BYTE_SIZE - 1U;

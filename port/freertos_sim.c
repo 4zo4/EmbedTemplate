@@ -135,12 +135,14 @@ typedef union unit_status_u {
 } unit_status_t;
 
 typedef struct sim_ctx_s {
-    phy_state_t   phy;     // The Chip Physics (Heater, Mass, Latency)
-    temp_ctrl_t   reg;     // The Temp Controller Regulation State
-    sim_state_t   state;   // The Runtime state (Energy Balance)
-    unit_status_t status;  // Unit status
-    int32_t       temp_mC; // Current temperature
-    uint16_t      mask;    // Config mask
+    phy_state_t   phy;         // The Chip Physics (Heater, Mass, Latency)
+    temp_ctrl_t   reg;         // The Temp Controller Regulation State
+    sim_state_t   state;       // The Runtime state (Energy Balance)
+    unit_status_t status;      // Unit status
+    int32_t       temp_mC;     // Current temperature (millidegrees)
+    int32_t       mem_temp_mC; // Current DRAM temperature (millidegrees)
+    uint16_t      mask;        // Config mask
+    uint16_t      pad;         // Explicit alignment padding
 } __attribute__((aligned(8))) sim_ctx_t;
 
 static_assert((sizeof(sim_ctx_t) % 8) == 0, "sim_ctx_t size must be 8-byte aligned");
@@ -158,6 +160,7 @@ typedef struct temp_reg_cfg_s {
 } temp_reg_cfg_t;
 
 // prototypes without include file
+int test_ddr(uint32_t ch_mask, ddr_interleave_mode_t mode);
 
 // Mock alarm interrupt and periodic temperature update signal from the hardware simulator to the temperature regulation
 // vGPIOControlTask for FreeRTOS posix port.
@@ -239,7 +242,9 @@ void sim_start(void)
         vTaskResume(xCtrlHandle);
         vTaskResume(xHwHandle);
         suspended &= ~SIM_SUSPENDED;
-        init_ddr_and_test(DDR_CH_LPDDR5, MEM_TYPE_LPDDR5, DDR_PROCESS_CORNER_FF, sim_ctx.phy.ambient_temp_mC / 1000);
+        for (int n = 0; n < DDR_NUM_LPDDR5_CHANNELS; n++)
+            init_ddr(DDR_CH_LPDDR5 + n, MEM_TYPE_LPDDR5, DDR_PROCESS_CORNER_TT, sim_ctx.mem_temp_mC / 1000);
+        test_ddr(DDR_LPDDR5_CHANNELS_MASK, DDR_INTERLEAVE_CONTIGUOUS);
     }
 }
 
@@ -308,6 +313,7 @@ static void recalculate_thermal_matrix(void)
 static void reset_sim_state(bool phy)
 {
     sim_ctx.temp_mC = sim_ctx.phy.ambient_temp_mC;
+    sim_ctx.mem_temp_mC = sim_ctx.phy.ambient_temp_mC;
 
     if (phy) {
         // clang-format off
@@ -570,15 +576,16 @@ static void run_temperature_regulation(volatile gpio_ctrl_t *gpio)
 {
     uint8_t raw = gpio_get_all_in_pins(gpio);
     int16_t temp = (int16_t)raw - SENSOR_OFFSET;
+    int16_t mem_temp = (int16_t)(sim_ctx.mem_temp_mC / 1000);
 
     if (temp > sim_ctx.reg.max_temp)
         sim_ctx.reg.max_temp = temp;
 
-    if (temp != last_ddr_temp) {
-        last_ddr_temp = temp;
-        // model ~0.4 mV supply droop per degree above 25°C
-        int32_t droop_mv = (sim_ctx.reg.status.bits.is_heating && (temp > 25)) ? (-((temp - 25) * 4) / 10) : 0;
-        lpddr5_notify_pvt_update(DDR_CH_LPDDR5, temp, droop_mv);
+    if (mem_temp != last_ddr_temp) {
+        last_ddr_temp = mem_temp;
+        // Model ~0.4 mV supply droop per degree above 25°C on the DRAM rail
+        int32_t droop_mv = (mem_temp > 25) ? (-((mem_temp - 25) * 4) / 10) : 0;
+        lpddr5_notify_pvt_update(DDR_CH_LPDDR5, mem_temp, droop_mv);
     }
 
     if ((sim_ctx.reg.time_window++ & (128 - 1)) == 0) {
@@ -718,6 +725,15 @@ void vHardwareSimTask(void *pvParameters)
         if (sim_ctx.temp_mC < sim_ctx.phy.ambient_temp_mC)
             sim_ctx.temp_mC = sim_ctx.phy.ambient_temp_mC;
 
+        // --- DRAM THERMAL COUPLING (RC Low-Pass Filter) ---
+        // 55% lateral PCB coupling from SoC + 5°C (5000 mC) DRAM self-heating, tau = 15s (15000 ms)
+        static int32_t mem_rem = 0;
+        int32_t        delta_soc = sim_ctx.temp_mC - sim_ctx.phy.ambient_temp_mC;
+        int32_t        mem_target = sim_ctx.phy.ambient_temp_mC + ((delta_soc * 55) / 100) + 5000;
+        int32_t        num = (mem_target - sim_ctx.mem_temp_mC) + mem_rem;
+        sim_ctx.mem_temp_mC += num / 15000;
+
+        mem_rem = num % 15000;
         // Convert millidegrees to 8-bit integer
         int32_t temp = (sim_ctx.temp_mC / 1000) + SENSOR_OFFSET;
 
@@ -733,15 +749,15 @@ void vHardwareSimTask(void *pvParameters)
         // If temperature exceeds target + hysteresis + 10°C buffer then
         // trigger the alarm and hold its irq until reset by the user
         if (sim_ctx.temp_mC >= (1000 * ((sim_cfg.ctrl.temp_target + sim_cfg.ctrl.temp_hysteresis + 10)))) {
-            bool is_enabled = (gpio->int_en.f.en & (1 << 8));
-            bool is_pending = (gpio->int_sts.f.status & (1 << 8));
+            bool is_enabled = (gpio->int_en.f.en & BIT(8));
+            bool is_pending = (gpio->int_sts.f.status & BIT(8));
 
             if (is_enabled && !is_pending) {
-                gpio->in.f.alarm = 1;               // The Over-Temp Alarm bit is set by the real HW
-                                                    // when the temperature exceeds the threshold
-                gpio->int_sts.f.status |= (1 << 8); // Latch the alarm interrupt
-                done = true;                        // signal only once (see below for the normal
-                                                    // sensor update)
+                gpio->in.f.alarm = 1;             // The Over-Temp Alarm bit is set by the real HW
+                                                  // when the temperature exceeds the threshold
+                gpio->int_sts.f.status |= BIT(8); // Latch the alarm interrupt
+                done = true;                      // signal only once (see below for the normal
+                                                  // sensor update)
                 // Delay next sensor update (below) to sensor_latency after alarm trigger
                 // to allow temperature to drop a bit (see
                 // run_temperature_regulation)

@@ -35,6 +35,8 @@ int test_sysctrl_mmio(char *args)
     return (r0 == 0x12345678U && r1 == 0xCAFEBABEU) ? 0 : -1;
 }
 
+int test_ddr(uint32_t ch_mask, ddr_interleave_mode_t mode);
+
 static int test_sysctrl_ddr_interleaving(volatile DdrSysctrl *sysctrl, volatile uint32_t *dram);
 static int test_sysctrl_ddr_cross_stripe_split(volatile DdrSysctrl *sysctrl, uint8_t mode, const char *mode_name);
 static int test_sysctrl_ddr_lpddr5_mode_register(void);
@@ -55,11 +57,11 @@ int test_sysctrl_ddr(char *args)
             LOG_SYSCTRL_TEST_INFO("[DDR] Configuring %s channel %d profile %s(%u) and kicking training...",
                 get_mem_name(ddr_cfg[n].ch), ddr_cfg[n].ch, profile_names[j], profile[j]);
             // clang-format on
-            int ret = init_ddr_and_test(ddr_cfg[n].ch, ddr_cfg[n].mem_type, profile[j], 20); // Test each corner profile at 20°C
+            int ret = init_ddr(ddr_cfg[n].ch, ddr_cfg[n].mem_type, profile[j], 20); // Init each corner profile at 20°C
             if (ret != 0) {
                 rc = ret;
                 // clang-format off
-                LOG_SYSCTRL_TEST_ERROR("[DDR] DRAM initialization and test failed for %s(%u) profile=%s(%u) with rc=%d",
+                LOG_SYSCTRL_TEST_ERROR("[DDR] DRAM initialization failed for %s(%u) profile=%s(%u) with rc=%d",
                     get_mem_name(ddr_cfg[n].ch), ddr_cfg[n].mem_type, ddr_cfg[n].ch, profile[j], profile_names[j], ret);
                 // clang-format on
             }
@@ -68,8 +70,9 @@ int test_sysctrl_ddr(char *args)
 
     if (rc == 0) {
         volatile DdrSysctrl *sysctrl = (volatile DdrSysctrl *)(MMIO_USER_BASE + DDR_SYSCTRL_OFFSET);
-        volatile uint32_t   *dram = (volatile uint32_t *)(MMIO_USER_BASE + DDR_MEM_OFFSET);
+        volatile uint32_t   *dram = (volatile uint32_t *)DDR_DRAM_BASE;
 
+        rc += test_ddr(DDR_ALL_CHANNELS_MASK, DDR_INTERLEAVE_CONTIGUOUS);
         rc += test_sysctrl_ddr_interleaving(sysctrl, dram);
         rc += test_sysctrl_ddr_cross_stripe_split(sysctrl, DDR_INTERLEAVE_CACHELINE_64, "CACHELINE_64");
         rc += test_sysctrl_ddr_cross_stripe_split(sysctrl, DDR_INTERLEAVE_XOR_HASH, "XOR_HASH");
@@ -80,7 +83,7 @@ int test_sysctrl_ddr(char *args)
 
 static int test_sysctrl_ddr_cross_stripe_split(volatile DdrSysctrl *sysctrl, uint8_t mode, const char *mode_name)
 {
-    volatile uint8_t *dram_u8 = (volatile uint8_t *)(MMIO_USER_BASE + DDR_MEM_OFFSET);
+    volatile uint8_t *dram_u8 = (volatile uint8_t *)DDR_DRAM_BASE;
 
     sysctrl->stripe_shift_log2 = 6U; /* 64B stripe boundary at 0x40 */
     sysctrl->interleave_mode = mode;
