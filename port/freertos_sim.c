@@ -242,9 +242,11 @@ void sim_start(void)
         vTaskResume(xCtrlHandle);
         vTaskResume(xHwHandle);
         suspended &= ~SIM_SUSPENDED;
-        for (int n = 0; n < DDR_NUM_LPDDR5_CHANNELS; n++)
-            init_ddr(DDR_CH_LPDDR5 + n, MEM_TYPE_LPDDR5, DDR_PROCESS_CORNER_TT, sim_ctx.mem_temp_mC / 1000);
-        test_ddr(DDR_LPDDR5_CHANNELS_MASK, DDR_INTERLEAVE_CONTIGUOUS);
+        if (DDR_NUM_LPDDR5_CHANNELS) {
+            for (int n = 0; n < DDR_NUM_LPDDR5_CHANNELS; n++)
+                init_ddr(DDR_CH_LPDDR5 + n, MEM_TYPE_LPDDR5, DDR_PROCESS_CORNER_TT, sim_ctx.mem_temp_mC / 1000);
+            test_ddr(DDR_LPDDR5_CHANNELS_MASK, DDR_INTERLEAVE_CONTIGUOUS);
+        }
     }
 }
 
@@ -581,7 +583,7 @@ static void run_temperature_regulation(volatile gpio_ctrl_t *gpio)
     if (temp > sim_ctx.reg.max_temp)
         sim_ctx.reg.max_temp = temp;
 
-    if (mem_temp != last_ddr_temp) {
+    if (DDR_NUM_LPDDR5_CHANNELS && mem_temp != last_ddr_temp) {
         last_ddr_temp = mem_temp;
         // Model ~0.4 mV supply droop per degree above 25°C on the DRAM rail
         int32_t droop_mv = (mem_temp > 25) ? (-((mem_temp - 25) * 4) / 10) : 0;

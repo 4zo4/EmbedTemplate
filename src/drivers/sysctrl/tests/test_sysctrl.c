@@ -215,11 +215,12 @@ static int test_sysctrl_ddr_interleaving(volatile DdrSysctrl *sysctrl, volatile 
         return -1;
     }
 
-    /* Verify in CONTIGUOUS mode that 0x1000 landed on ch=1 at local offset (0x1000 >> k) */
+    /* Verify in CONTIGUOUS mode that 0x1000 landed on ch=(1 & mask) at local offset (0x1000 >> k) */
     sysctrl->interleave_mode = DDR_INTERLEAVE_CONTIGUOUS;
-    uint32_t xor_ch1_word = (1U * contig_words) + ((0x1000U >> k) / sizeof(uint32_t));
-    if (dram[xor_ch1_word] != 0xA5A51111U) {
-        LOG_SYSCTRL_TEST_ERROR("[DDR] XOR_HASH physical placement mismatch exp=0xA5A51111 got=0x%08x", dram[xor_ch1_word]);
+    const uint32_t xor_exp_ch = 1U & ch_mask;
+    const uint32_t xor_phys_word = (xor_exp_ch * contig_words) + ((0x1000U >> k) / sizeof(uint32_t));
+    if (dram[xor_phys_word] != 0xA5A51111U) {
+        LOG_SYSCTRL_TEST_ERROR("[DDR] XOR_HASH physical placement mismatch ch=%u exp=0xA5A51111 got=0x%08x", xor_exp_ch, dram[xor_phys_word]);
         return -1;
     }
     LOG_SYSCTRL_TEST_INFO("[DDR] Interleave XOR_HASH mode PASS");
@@ -244,6 +245,9 @@ typedef union {
 
 static int test_sysctrl_ddr_lpddr5_mode_register(void)
 {
+    if (DDR_NUM_LPDDR5_CHANNELS == 0)
+        return 0;
+
     int     ch = DDR_NUM_DDR4_CHANNELS;
     int32_t temp_c = 85;
     int32_t droop_mv = (temp_c > 25) ? (-((temp_c - 25) * 4) / 10) : 0;

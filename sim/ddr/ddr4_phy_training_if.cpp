@@ -44,7 +44,7 @@ static int active_ddr4_ch = 0;
 static inline void topEval(int ch)
 {
     ddr4[ch].top->eval();
-#if defined(ENABLE_TRACE) && (ENABLE_TRACE == 1)
+#if (DDR_NUM_DDR4_CHANNELS > 0) && defined(ENABLE_TRACE) && (ENABLE_TRACE == 1)
     if (ddr4[ch].tfp && ch == TRACE_DDR4_CH)
         ddr4[ch].tfp->dump(ddr4[ch].sim_time);
 #endif
@@ -111,7 +111,7 @@ void init_ddr4_top(const volatile sig_atomic_t &terminated)
     for (int ch = 0; ch < DDR_NUM_CHANNELS; ch++) {
         Vdram_sim *top = new Vdram_sim;
         ddr4[ch].top = top;
-#if defined(ENABLE_TRACE) && (ENABLE_TRACE == 1)
+#if (DDR_NUM_DDR4_CHANNELS > 0) && defined(ENABLE_TRACE) && (ENABLE_TRACE == 1)
         if (ch == TRACE_DDR4_CH) {
             VerilatedVcdC *tfp = new VerilatedVcdC;
             ddr4[ch].tfp = tfp;
@@ -146,7 +146,7 @@ void init_ddr4_top(const volatile sig_atomic_t &terminated)
 void close_ddr4_top()
 {
     for (int ch = 0; ch < DDR_NUM_CHANNELS; ch++) {
-#if defined(ENABLE_TRACE) && (ENABLE_TRACE == 1)
+#if (DDR_NUM_DDR4_CHANNELS > 0) && defined(ENABLE_TRACE) && (ENABLE_TRACE == 1)
         if (ddr4[ch].tfp) {
             ddr4[ch].tfp->close();
             delete ddr4[ch].tfp;

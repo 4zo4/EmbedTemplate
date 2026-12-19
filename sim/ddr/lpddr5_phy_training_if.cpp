@@ -73,7 +73,7 @@ static int get_sim_ch(int ch)
 static inline void topEval(int ch)
 {
     ddr5[ch].top->eval();
-#if defined(ENABLE_TRACE) && (ENABLE_TRACE == 1)
+#if (DDR_NUM_LPDDR5_CHANNELS > 0) && defined(ENABLE_TRACE) && (ENABLE_TRACE == 1)
     if (ddr5[ch].tfp && ch == TRACE_LPDDR5_CH)
         ddr5[ch].tfp->dump(ddr5[ch].sim_time);
 #endif
@@ -114,7 +114,7 @@ void init_lpddr5_top()
         Vlpddr5_phy *top = new Vlpddr5_phy;
         ddr5[ch].top = top;
         ddr5[ch].pmu = new ddr_sim::Lpddr5TrainingCtrl(init_lpddr5_PinOps(top));
-#if defined(ENABLE_TRACE) && (ENABLE_TRACE == 1)
+#if (DDR_NUM_LPDDR5_CHANNELS > 0) && defined(ENABLE_TRACE) && (ENABLE_TRACE == 1)
         if (ch == TRACE_LPDDR5_CH) {
             VerilatedVcdC *tfp = new VerilatedVcdC;
             ddr5[ch].tfp = tfp;
@@ -166,7 +166,7 @@ void init_lpddr5_top()
 void close_lpddr5_top()
 {
     for (int ch = 0; ch < DDR_NUM_LPDDR5_CHANNELS; ch++) {
-#if defined(ENABLE_TRACE) && (ENABLE_TRACE == 1)
+#if (DDR_NUM_LPDDR5_CHANNELS > 0) && defined(ENABLE_TRACE) && (ENABLE_TRACE == 1)
         if (ddr5[ch].tfp) {
             ddr5[ch].tfp->close();
             delete ddr5[ch].tfp;
