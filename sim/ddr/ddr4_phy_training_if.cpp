@@ -118,6 +118,7 @@ void init_ddr4_top(const volatile sig_atomic_t &terminated)
             top->trace(tfp, 99);
             std::string vcd_name = std::string(STR(WAVEFORM_NAME)) + "_ch" + std::to_string(ch);
             std::string vcd_path = get_vcd_path(vcd_name.c_str());
+            setup_log_file(vcd_path.c_str());
             tfp->open(vcd_path.c_str());
             top->sim_trace = 1;
         } else {

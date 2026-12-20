@@ -75,7 +75,7 @@ static_assert(IS_POW2(DDR_NUM_CHANNELS), "DDR_NUM_CHANNELS must be a power of 2"
 #define LOG_SIM_INFO(...) LOG_ENTITY_INFO(ID_SYS(ENT_SIM), __VA_ARGS__)
 #define LOG_SIM_DEBUG(...) LOG_ENTITY_DEBUG(ID_SYS(ENT_SIM), __VA_ARGS__)
 
-int         log_file_open(const char *path);
+int         log_file_open(const char *file_path);
 void        log_file_close(void);
 void        init_ddr4_top(const volatile sig_atomic_t &terminated);
 static void sync_sysctrl_cache();
@@ -337,6 +337,7 @@ int main(int argc, char **argv)
     if (enable_log_file) {
         if (log_file.empty())
             log_file = get_log_path("ddr_sim.log");
+        setup_log_file(log_file.c_str());
         log_file_open(log_file.c_str());
     }
 

@@ -8,6 +8,7 @@ void init_axi(int ch);
 void init_lpddr5_top();
 void close_ddr4_top();
 void close_lpddr5_top();
+void setup_log_file(const char *file_path_str, int max_backups = 2);
 int  dispatch_to_ddr4(DdrMbox *mbox, int ch);
 int  dispatch_to_lpddr5(DdrMbox *mbox, int ch, uint32_t event_notify);
 int  dispatch_to_lpddr5_mode_register(int ch, uint32_t mr_addr, uint32_t *val, bool is_write);

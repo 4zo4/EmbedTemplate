@@ -1,7 +1,10 @@
 #include <atomic>
+#include <filesystem>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
+#include <string>
+#include <system_error>
 #include <unistd.h>
 
 #include "log.h"
@@ -59,16 +62,16 @@ void log_flash(log_writer_t writer)
 
 static FILE *log_fp = nullptr;
 
-int log_file_open(const char *path)
+int log_file_open(const char *file_path)
 {
     if (log_fp != nullptr) {
         std::fclose(log_fp);
         log_fp = nullptr;
     }
-    if (path == nullptr || path[0] == '\0') {
+    if (file_path == nullptr || file_path[0] == '\0') {
         return 0;
     }
-    log_fp = std::fopen(path, "w");
+    log_fp = std::fopen(file_path, "w");
     if (log_fp == nullptr) {
         return -1;
     }
@@ -83,6 +86,42 @@ void log_file_close(void)
         std::fclose(log_fp);
         log_fp = nullptr;
     }
+}
+
+namespace fs = std::filesystem;
+
+void setup_log_file(const char *file_path_str, int max_backups = 2)
+{
+    if (!file_path_str || file_path_str[0] == '\0')
+        return;
+
+    fs::path        file_path(file_path_str);
+    std::error_code ec;
+
+    if (file_path.has_parent_path())
+        fs::create_directories(file_path.parent_path(), ec);
+
+    if (!fs::exists(file_path, ec) || fs::file_size(file_path, ec) == 0)
+        return;
+
+    if (max_backups <= 0) {
+        fs::remove(file_path, ec);
+        return;
+    }
+
+    fs::path oldest = file_path.string() + "." + std::to_string(max_backups);
+    fs::remove(oldest, ec);
+
+    for (int i = max_backups - 1; i >= 1; --i) {
+        fs::path src = file_path.string() + "." + std::to_string(i);
+        fs::path dst = file_path.string() + "." + std::to_string(i + 1);
+        if (fs::exists(src, ec)) {
+            fs::rename(src, dst, ec);
+        }
+    }
+
+    fs::path first_backup = file_path.string() + ".1";
+    fs::rename(file_path, first_backup, ec);
 }
 
 static void log_formatter(uint8_t domain, uint8_t entity, uint8_t level, uint64_t ts, const char *log_msg, uint16_t len)
