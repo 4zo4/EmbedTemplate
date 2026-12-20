@@ -44,6 +44,11 @@ class SessionContext:
     mmio_sock: Path | None = field(init=False, default=None)
     uart_sock: list[Path] = field(init=False)
 
+    qemu_bin: str = field(init=False, default="")
+    qemu_args: list[str] = field(init=False, default_factory=list)
+    procs: dict[str, subprocess.Popen] = field(init=False, default_factory=dict)
+    images: dict[str, Path] = field(init=False, default_factory=dict)
+
     def __post_init__(self):
         if self.enable_dbg and self.args.debug:
             self.gdb_sock = Path(f"/tmp/gdb_{self.session_id}.sock")
@@ -145,6 +150,13 @@ def compile_firmware(target_chip, opt_args, verbose=False):
     except subprocess.CalledProcessError as e:
         print(f"\033[91m[Monitor] Error: Compilation failed: {e}\033[0m")
         sys.exit(1)
+
+def compile_ddr_sim(debug: bool, trace: bool) -> Path | None:
+    """Compile the Verilator DDR host binary in sim/ddr."""
+    root = Path(__file__).resolve().parent
+    make_cmd = ["make"] + (["debug"] if debug else []) + (["trace"] if trace else [])
+    subprocess.run(make_cmd, cwd=root / "sim" / "ddr", check=True)
+    return root / "build" / "dram_sim" / "build" / "dram_sim"
 
 def start_pcie_cosim_bridge(ctx: SessionContext, blog_file_path):
     """Start PCIe Co-Simulation Bridge."""
@@ -321,16 +333,75 @@ def setup_pci_bridge(qemu_args: list[str], ctx: SessionContext) -> tuple[any, an
 
     return bridge_proc, sniffer_proc, bridge_image
 
-def setup_qemu_env(ctx: SessionContext) -> tuple:
-    """Configure QEMU environment."""
-    qemu_bin, qemu_args = setup_qemu_base_target(ctx)
+def start_ddrsim(ctx: SessionContext) -> tuple[subprocess.Popen | None, Path | None]:
+    """Build and start DDR Co-Simulation Host."""
+    paths = resolve_workspace_paths(str(Path(__file__).resolve().parent))
+    project_root = Path(paths["project_root"])
+    log_dir = Path(paths["log_dir"])
+
+    ddrsim_dir = project_root / "sim" / "ddr"
+    ddrsim_image = project_root / "build" / "dram_sim" / "build" / "dram_sim"
+
+    if not (ddrsim_dir / "Makefile").exists():
+        print(f"\033[91m[Monitor] Error: DDR Sim Makefile not found at {ddrsim_dir}\033[0m")
+        return None, None
+
+    make_env = os.environ.copy()
+    extra_paths = [
+        str(Path(sys.executable).resolve().parent),
+        os.path.expanduser("~/.local/bin"),
+    ]
+    make_env["PATH"] = os.pathsep.join(extra_paths + [make_env.get("PATH", "")])
+
+    make_cmd = ["make", "all"]
+    if ctx.args.debug:
+        make_cmd.append("debug")
+    if ctx.args.trace:
+        make_cmd.append("trace")
+
+    try:
+        subprocess.run(make_cmd, cwd=ddrsim_dir, env=make_env, check=True)
+    except subprocess.CalledProcessError as e:
+        print(f"\033[91m[Monitor] Error: Compilation failed for {ddrsim_image}: {e}\033[0m")
+        return None, None
+
+    print("\033[92m[Monitor] Spawning Terminal for DDR Co-Simulation Host...\033[0m")
+    ddrsim_pid = Path("/tmp/ddr_sim.pid")
+    ddrsim_pid.unlink(missing_ok=True)
+
+    # -l save logs -w wait for QEMU to create ctx.mmio_sock
+    start_cmd = (
+        f"(echo $BASHPID > {ddrsim_pid}; "
+        f"exec stdbuf -oL {ddrsim_image} -l -w {ctx.mmio_sock}) 2>&1"
+    )
+    ddrsim_cmd = [
+        "xterm", "-title", f"Session {ctx.session_id} DDR Co-Simulation Host",
+        "-e", "bash", "-c", start_cmd
+    ]
+    ddrsim_proc = subprocess.Popen(ddrsim_cmd, cwd=log_dir, env=os.environ.copy())
+    time.sleep(0.5)  # Give xterm/dram_sim time to launch and enter socket wait
+
+    return ddrsim_proc, ddrsim_image
+
+def setup_qemu_env(ctx: SessionContext) -> None:
+    """Configure QEMU environment and start only enabled co-simulators."""
+    ctx.qemu_bin, ctx.qemu_args = setup_qemu_base_target(ctx)
 
     if ctx.args.chip == "x86-virt" and build_status(ctx.args.chip, "ENABLE_PCI"):
-        bridge_proc, sniffer_proc, bridge_image = setup_pci_bridge(qemu_args, ctx)
-    else:
-        bridge_proc, sniffer_proc, bridge_image = None, None, None
+        bridge_proc, sniffer_proc, bridge_image = setup_pci_bridge(ctx.qemu_args, ctx)
+        if bridge_proc:
+            ctx.procs["Bridge"] = bridge_proc
+        if sniffer_proc:
+            ctx.procs["Sniffer"] = sniffer_proc
+        if bridge_image:
+            ctx.images["bridge"] = bridge_image
 
-    return qemu_bin, qemu_args, bridge_proc, sniffer_proc, bridge_image
+    if ctx.mmio_sock and ctx.args.ddr:
+        ddrsim_proc, ddrsim_image = start_ddrsim(ctx)
+        if ddrsim_proc:
+            ctx.procs["DdrSimHost"] = ddrsim_proc
+        if ddrsim_image:
+            ctx.images["ddrsim"] = ddrsim_image
 
 def start_gdb(args, gdb_arch, gdb_sock, gdb_target, target_image, session_id):
     """Start GDB server for debugging."""
@@ -363,7 +434,7 @@ def start_gdb(args, gdb_arch, gdb_sock, gdb_target, target_image, session_id):
     return gdb_proc
 
 def parse_arguments(arm_chips, riscv_chips, enable_dbg, enable_net):
-    parser = argparse.ArgumentParser(description="Simulation Framework Monitor")
+    parser = argparse.ArgumentParser(description="Embedded Simulation Framework")
     parser.add_argument(
         "-b", "--build", action="store_true",
         help="Build target chip firmware before launch. Select --chip to build its firmware."
@@ -392,10 +463,18 @@ def parse_arguments(arm_chips, riscv_chips, enable_dbg, enable_net):
         )
         parser.add_argument(
             "--bridge", action="store_true",
-            help="Enable GDB server and stop bridge at startup, requires --chip=x86-vir and --debug option"
+            help="Enable GDB server and stop PCIe Co-Simulation bridge at startup, requires --chip=x86-vir and --debug option"
         )
     else:
-        parser.set_defaults(debug=False, bridge=False)
+        parser.set_defaults(debug=False)
+        parser.add_argument(
+            "--bridge", action="store_true",
+            help="Enable PCIe Co-Simulation bridge, requires --chip=x86-vir"
+        )
+    parser.add_argument(
+        "--ddr", action="store_true",
+        help="Enable DDR co-simulation"
+    )
     if enable_net:
         parser.add_argument(
             "-s", "--sniffer", action="store_true",
@@ -409,11 +488,11 @@ def parse_arguments(arm_chips, riscv_chips, enable_dbg, enable_net):
     )
     parser.add_argument(
         "-m", "--mmio", action="store_true",
-        help="Enable MMIO Unix domain socket for external peripheral co-simulation"
+        help="Enable MMIO Unix domain socket for peripheral co-simulation"
     )
     parser.add_argument(
         "-t", "--trace", action="store_true",
-        help="Enable RTL waveform tracing (.vcd) for co-simulation, requires --chip=x86-virt"
+        help="Enable RTL waveform tracing for co-simulation"
     )
     args = parser.parse_args()
     return args
@@ -486,20 +565,20 @@ def main():
         wait= False if (enable_dbg and args.debug and extra_remote) else args.wait
     )
 
-    qemu_bin, qemu_args, bridge_proc, sniffer_proc, bridge_image = setup_qemu_env(ctx)
+    setup_qemu_env(ctx)
 
     if ctx.gdb_sock:
-        qemu_args.extend(["-gdb", f"unix:{ctx.gdb_sock},server=on,wait=off", "-S"])
+        ctx.qemu_args.extend(["-gdb", f"unix:{ctx.gdb_sock},server=on,wait=off", "-S"])
 
     gdb_proc, qemu_proc, socat_proc = [], None, None
 
     try:
-        print(f"[Monitor] QEMU initialization: {qemu_bin} {' '.join(qemu_args)}")
+        print(f"[Monitor] QEMU initialization: {ctx.qemu_bin} {' '.join(ctx.qemu_args)}")
         print(f"[Monitor] Launching Guest OS Emulation...")
 
         current_env = os.environ.copy()
         qemu_proc = subprocess.Popen(
-            [qemu_bin] + qemu_args,
+            [ctx.qemu_bin] + ctx.qemu_args,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -539,11 +618,11 @@ def main():
         if ctx.gdb_sock:
             print("\033[92m[Monitor] Spawning Terminal for Debugging (gdb)...\033[0m")
             if args.chip == "x86-virt" and args.bridge:
-                if not bridge_image.exists():
-                    print(f"\033[91m[Monitor] Error: PCI-Bridge image {bridge_image} not found.\033[0m")
+                if not ctx.bridge_image.exists():
+                    print(f"\033[91m[Monitor] Error: PCI-Bridge image {ctx.bridge_image} not found.\033[0m")
                     sys.exit(1)
                 gdb_arch = "auto"
-                gdb_proc.append(start_gdb(args, gdb_arch, None, "Bridge x86-64", bridge_image, session_id))
+                gdb_proc.append(start_gdb(args, gdb_arch, None, "Bridge x86-64", ctx.bridge_image, session_id))
 
             gdb_arch = arch
             gdb_proc.append(start_gdb(args, gdb_arch, ctx.gdb_sock, f"{arch}/{args.chip}", image_elf, session_id))
@@ -585,27 +664,43 @@ def main():
 
         ctx.cleanup_sockets()
 
+        sniffer_proc = ctx.procs.pop("Sniffer", None)
         if sniffer_proc:
             print("[Monitor] Tearing down vfio-user packet sniffer")
             stop_vfio_user_pkt_sniffer(sniffer_proc)
 
-        process_list = [
-            (bridge_proc, "Bridge", 3.0),
-            (socat_proc, "Socat", 1.0),
-            (qemu_proc, "QEMU", 1.0),
-        ]
-        process_list.extend([(proc, "GDB", 1.0) for proc in gdb_proc])
+        if socat_proc:
+            ctx.procs["Socat"] = socat_proc
+        if qemu_proc:
+            ctx.procs["QEMU"] = qemu_proc
+        for idx, proc in enumerate(gdb_proc):
+            ctx.procs[f"GDB_{idx}"] = proc
 
-        for proc, name, timeout in process_list:
+        # Co-simulators get SIGINT via PID file and a longer timeout to flush .vcd traces
+        pid_files = {
+            "Bridge": Path("/tmp/bridge.pid"),
+            "DdrSimHost": Path("/tmp/ddr_sim.pid"),
+        }
+        teardown_order = ["Bridge", "DdrSimHost", "Socat", "QEMU"] + [
+            k for k in ctx.procs if k.startswith("GDB_")
+        ]
+
+        for name in teardown_order:
+            proc = ctx.procs.get(name)
             if not proc or proc.poll() is not None:
                 continue
+
+            timeout = 3.0 if name in pid_files else 1.0
+            pid_file = pid_files.get(name)
+
             try:
-                if name == "Bridge" and Path("/tmp/bridge.pid").exists():
-                    bridge_pid = int(Path("/tmp/bridge.pid").read_text().strip())
-                    os.kill(bridge_pid, signal.SIGINT)
-                    Path("/tmp/bridge.pid").unlink(missing_ok=True)
+                if pid_file and pid_file.exists():
+                    target_pid = int(pid_file.read_text().strip())
+                    os.kill(target_pid, signal.SIGINT)
+                    pid_file.unlink(missing_ok=True)
                 else:
                     proc.terminate()
+
                 proc.wait(timeout=timeout)
                 print(f"[Monitor] Terminated {name}.")
             except subprocess.TimeoutExpired:
@@ -621,13 +716,16 @@ def main():
                 except Exception:
                     pass
 
-        if bridge_proc:
+        # Ensure stale PID files are removed even if processes already exited
+        for pid_file in pid_files.values():
+            pid_file.unlink(missing_ok=True)
+
+        if "Bridge" in ctx.procs:
             bridge_sockets = [
                 "/tmp/vfio-pcie.sock",
                 "/tmp/pcie-cosim1.sock",
-                "/tmp/pcie-cosim2.sock"
+                "/tmp/pcie-cosim2.sock",
             ]
-
             for sock_path in bridge_sockets:
                 sock = Path(sock_path)
                 try:
@@ -636,14 +734,13 @@ def main():
                 except Exception:
                     pass
 
-        if len(gdb_proc) > 0:
-            gdb_script = Path.cwd() / "build" / f".gdb_init_session_{session_id}"
-            gdb_bridge_script = Path.cwd() / "build" / f".gdb_bridge_init_session_{session_id}"
-            try:
-                gdb_script.unlink(missing_ok=True)
-                gdb_bridge_script.unlink(missing_ok=True)
-            except Exception:
-                pass
+        if gdb_proc:
+            build_dir = Path(__file__).resolve().parent / "build"
+            for gdb_script in build_dir.glob(f".gdb_*_session_{session_id}"):
+                try:
+                    gdb_script.unlink(missing_ok=True)
+                except Exception:
+                    pass
 
         print("[Monitor] Teardown complete.")
 
