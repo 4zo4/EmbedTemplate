@@ -35,7 +35,7 @@ Execute the interactive `workspace_setup.py` script from the root directory to i
 ```
 For a complete first-time environment installation, use the menu interface to select `ARM Toolchain`, `RISC-V Toolchain`, `PCIe Co-Simulation Networking` and `Debug Tools`:
 
-<img src="images/setup-workspace.png" alt="App Dashboard" width="75%">
+<img src="docs/images/embed_template_setup_workspace.png" alt="App Dashboard" width="75%">
 
 This installs QEMU, TFA, FreeRTOS as well as ARM and RISC-V toolchains, vfio-user packet sniffer and GDB.
 
@@ -58,8 +58,20 @@ If you just cloned this repository, initialize the Renode submodules:
 
 Use the `workspace_setup.py` script to uninstall, purge, or remove project-specific components:
 
-<img src="images/embed_template_workspace_setup_help.png" alt="App Dashboard" width="75%">
+<img src="docs/images/embed_template_workspace_setup_help.png" alt="App Dashboard" width="75%">
 
+```text
+./workspace_setup.py -h
+usage: workspace_setup.py [-h] [--uninstall {qemu,verilator}]
+                          [--remove {all,arm_toolchain,coremqtt,ddr,debug,freertos,libvfiouser,networking,nimble,peakrdl,qemu,riscv_toolchain,tfa,verilator,wireless}]
+Workspace Setup Utility (run without args for update menu)
+options:
+  -h, --help            show this help message and exit
+  --uninstall {qemu,verilator}
+                        Uninstall component.
+  --remove {all,arm_toolchain,coremqtt,ddr,debug,freertos,libvfiouser,networking,nimble,peakrdl,qemu,riscv_toolchain,tfa,verilator,wireless}
+                        Remove repository and packages.
+```
 #### 2.2. Pre-commit
 For code development, install the pre-commit hook:
 ```text
@@ -69,21 +81,32 @@ For code development, install the pre-commit hook:
 ### 3. Build and Run
 
 Execute the `launch_runner` automation script to compile and launch your target chip firmware inside the QEMU:
+
+<img src="docs/images/embed_template_launch_runner_help.png" alt="App Dashboard" width="75%">
+
 ```text
 chmod +x /path/to/your/local/EmbedTemplate/launch_runner.py
 ./launch_runner.py -h
-usage: launch_runner.py [-h] [--build] [--opt OPT] [--verbose] [--chip {stm32f4,cortex-a9-virt,gd32vf103,gd32vf103-virt,x86-virt,x86_64}]
-                        [--debug] [--sniffer]
-Simulation Framework Agent
+usage: launch_runner.py [-h] [-b] [-o] [-v] [--opt OPT]
+                        [--chip {stm32f4,cortex-a9-virt,cortex-m33,gd32vf103,gd32vf103-virt,x86-virt,x86_64}] [-d] [--bridge]
+                        [--ddr] [-s] [-w] [-m] [-t]
+Embedded Simulation Framework
 options:
   -h, --help            show this help message and exit
-  --build               Build target chip firmware before launch. Select --chip to build its firmware.
-  --opt OPT             Build options for target chip firmware. Example: --opt="-DENABLE_PCI=True"
-  --verbose             Enable verbose build output
-  --chip {stm32f4,cortex-a9-virt,gd32vf103,gd32vf103-virt,x86-virt,x86_64}
-                        Specify the target chip
-  --debug               Enable GDB server and stop guest CPU at startup
-  --sniffer             Launch packet sniffer to capture QEMU vfio-user traffic
+  -b, --build           Build target chip firmware before launch. Select --chip to build its firmware.
+  -o, --only            Build target chip firmware only and exit. Requires --build flag.
+  -v, --verbose         Enable verbose build output. Requires --build flag.
+  --opt OPT             Build options for target chip firmware. Requires --build flag. Example: --opt="-DRTOS=OFF"
+  --chip {stm32f4,cortex-a9-virt,cortex-m33,gd32vf103,gd32vf103-virt,x86-virt,x86_64}
+                        Specify the target chip. This argument is mandatory.
+  -d, --debug           Enable GDB server and stop guest CPU at startup
+  --bridge              Enable GDB server and stop PCIe Co-Simulation bridge at startup, requires --chip=x86-vir and --debug
+                        option
+  --ddr                 Enable DDR co-simulation
+  -s, --sniffer         Launch packet sniffer to capture QEMU vfio-user traffic, requires --chip=x86-virt
+  -w, --wait            Wait for remote. Requires build with --opt="-DENABLE_NET=True" or --mmio option
+  -m, --mmio            Enable MMIO Unix domain socket for peripheral co-simulation
+  -t, --trace           Enable RTL waveform tracing for co-simulation
 ```
 
 To build and launch standard target firmware (e.g., STM32F4), run:
@@ -91,19 +114,29 @@ To build and launch standard target firmware (e.g., STM32F4), run:
 ```text
     ../EmbedTemplate/launch_runner.py --build --chip stm32f4
 ```
-<img src="images/launch-stm32f4.png" alt="App Dashboard" width="75%">
+<img src="docs/images/launch-stm32f4.png" alt="App Dashboard" width="75%">
 
 You can build and run RISC-V targets in the same way, and multiple targets can be run simultaneously.
 
-### 3.1. Co-Simulation Build (x86-virt)
+### 3.1. Co-Simulation Build
+
+### 3.1.1 PCIe Co-Simulation (x86-virt)
 
 To build and launch the `x86-virt` target with vfio-user packet sniffing and the GDB debugger run:
 ```text
     ../EmbedTemplate/launch_runner.py --build --chip x86-virt --debug --sniffer
 ```
-<img src="images/launch-x86-virt-gdb-pkt-snif-1.png" alt="App Dashboard" width="75%">
-<img src="images/launch-x86-virt-gdb-pkt-snif-2.png" alt="App Dashboard" width="75%">
-<img src="images/x86-virt-gdb-pkt-snif-pci-test.png" alt="App Dashboard" width="75%">
+<img src="docs/images/launch-x86-virt-gdb-pkt-snif-1.png" alt="App Dashboard" width="75%">
+<img src="docs/images/launch-x86-virt-gdb-pkt-snif-2.png" alt="App Dashboard" width="75%">
+<img src="docs/images/x86-virt-gdb-pkt-snif-pci-test.png" alt="App Dashboard" width="75%">
+
+### 3.1.1 DDR Co-Simulation
+
+Build and run the DDR co-simulation with RTL waveform tracing using the following command (replace the target chip as needed):
+```text
+    ../EmbedTemplate/launch_runner.py  -b --chip cortex-a9-virt -m -t --ddr
+```
+<img src="docs/images/ddr-sim-sysctrl-test.png" alt="App Dashboard" width="75%">
 
 ### 3.2. Renode Run
 
