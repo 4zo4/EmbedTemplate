@@ -14,6 +14,9 @@ CMakePresets.json
 *.cmake
 !cmake/*.cmake
 
+# Simulation Generated Files
+sim/ddr/*_channel_impulse.csv 
+
 # Logs
 logs/
 
@@ -23,6 +26,7 @@ third_party/bsp/tf-a
 third_party/os/freertos
 !third_party/os/.gitkeep
 third_party/lib/libvfio-user
+third_party/lib/ibisami
 third_party/net/nimble
 third_party/net/coremqtt
 tools/peakrdl
