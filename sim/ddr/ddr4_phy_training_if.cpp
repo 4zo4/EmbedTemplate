@@ -9,6 +9,7 @@
 #include "Vdram_sim___024root.h" // Access to root scope (required for public signals)
 
 #define DDR_SIM_HOST
+#include "ddr_ami_channel.h"
 #include "ddr_sim.h"
 #include "ddr_sim_ddr4.h"
 #include "ddr4_phy_training.h"
@@ -146,6 +147,8 @@ void init_ddr4_top(const volatile sig_atomic_t &terminated)
 
 void close_ddr4_top()
 {
+    close_ddr4_phy();
+
     for (int ch = 0; ch < DDR_NUM_CHANNELS; ch++) {
 #if (DDR_NUM_DDR4_CHANNELS > 0) && defined(ENABLE_TRACE) && (ENABLE_TRACE == 1)
         if (ddr4[ch].tfp) {

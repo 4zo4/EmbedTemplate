@@ -35,6 +35,8 @@ typedef struct {
  */
 void init_ddr4_phy_training(ddr_process_corner_t corner);
 
+void close_ddr4_phy();
+
 /**
  * @brief Execute full boot calibration pipeline:
  *  1. Master Delay Line (MDL) 360-deg tap sweep

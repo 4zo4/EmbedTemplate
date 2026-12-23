@@ -2,9 +2,20 @@
 #include <cstdio>
 #include <cstring>
 
+#define DDR_SIM_HOST
+#include "ddr_ami_channel.h"
 #include "ddr_sim.h"
 #include "ddr4_phy_training.h"
+#include "log.h"
+#include "log_marker.h"
 #include "system.h" // From LiteDRAM for cdelay()
+#include "utils.h"
+
+typedef struct Ddr4ChAmi {
+    bool                    initialized;
+    ddr_sim::DdrAmiChannel *top;
+    ddr_sim::AmiEqConfig    cfg;
+} Ddr4ChAmi_t;
 
 // Behavioral Channel State (Models silicon PVT + PCB trace skew in Verilator)
 static struct {
@@ -17,12 +28,43 @@ static struct {
     uint8_t              half_eye_width_taps;
     uint8_t              half_eye_height_vref;
     uint32_t             last_vt_mdl_taps;
+    Ddr4ChAmi_t         *ami;
 } ddr_phy_env;
+
+static void init_ami()
+{
+    if (!ddr_phy_env.ami)
+        ddr_phy_env.ami = new Ddr4ChAmi_t{};
+
+    if (!ddr_phy_env.ami->initialized) {
+        ddr_phy_env.ami->top = new ddr_sim::DdrAmiChannel();
+        std::string base = STR(IBISAMI_DIR);
+        std::string impulse_csv = std::string(STR(DDRSIM_DIR)) + "/ddr4_channel_impulse.csv";
+
+        ddr_phy_env.ami->top->init(base + "/example_tx.so", base + "/example_rx.so", impulse_csv);
+        ddr_phy_env.ami->initialized = true;
+    }
+
+    ddr_phy_env.ami->cfg = ddr_sim::AmiEqConfig{};
+    ddr_phy_env.ami->cfg.dfe_mode = 0;        // DDR4 has no RX DFE
+    ddr_phy_env.ami->cfg.bit_time_ps = 312.5; // DDR4-3200 UI
+    // clang-format off
+    ddr_phy_env.ami->cfg.temp_c = (ddr_phy_env.corner == DDR_CORNER_FF) ? 0 :
+                                  (ddr_phy_env.corner == DDR_CORNER_SS) ? 95 :
+                                                                          25;
+    ddr_phy_env.ami->cfg.volt_delta_mv = (ddr_phy_env.corner == DDR_CORNER_FF) ? 10 :
+                                         (ddr_phy_env.corner == DDR_CORNER_SS) ? -10 :
+                                                                                 0;
+    // clang-format on
+    if (ddr_phy_env.ami->top)
+        ddr_phy_env.ami->top->configure(ddr_phy_env.ami->cfg);
+}
 
 void init_ddr4_phy_training(ddr_process_corner_t corner)
 {
     std::memset(&ddr_phy_env, 0, sizeof(ddr_phy_env));
     ddr_phy_env.corner = corner;
+    init_ami();
 
     // Configure simulated silicon characteristics based on Process Corner
     switch (corner) {
@@ -54,16 +96,33 @@ void init_ddr4_phy_training(ddr_process_corner_t corner)
     ddr_phy_env.half_eye_height_vref = 8;
 }
 
+void close_ddr4_phy()
+{
+    if (ddr_phy_env.ami) {
+        if (ddr_phy_env.ami->top) {
+            delete ddr_phy_env.ami->top;
+            ddr_phy_env.ami->top = nullptr;
+        }
+        ddr_phy_env.ami->initialized = false;
+        delete ddr_phy_env.ami;
+        ddr_phy_env.ami = nullptr;
+    }
+}
+
 // Evaluate whether a single DQ bit passes at (vref, dqs_tap, pbd_offset)
 static bool eval_channel_bit_pass(uint8_t bit, uint8_t vref, int32_t dqs_tap, uint8_t pbd_tap)
 {
     int32_t ideal_90deg = static_cast<int32_t>((ddr_phy_env.true_mdl_360_taps + 2U) / 4U);
-    // Effective sampling offset relative to this specific bit's eye center
     int32_t bit_center = ideal_90deg + ddr_phy_env.pcb_dq_skew_taps[bit] - static_cast<int32_t>(pbd_tap);
+
+    if (ddr_phy_env.ami && ddr_phy_env.ami->top && ddr_phy_env.ami->top->is_active()) {
+        return ddr_phy_env.ami->top->check_bit_pass(
+            vref, dqs_tap, bit_center, ddr_phy_env.true_mdl_360_taps
+        );
+    }
+
     int32_t dt = dqs_tap - bit_center;
     int32_t dv = static_cast<int32_t>(vref) - static_cast<int32_t>(ddr_phy_env.true_eye_center_vref);
-
-    // Elliptical data-eye boundary check: (dt / W)^2 + (dv / H)^2 <= 1.0
     int64_t w2 = static_cast<int64_t>(ddr_phy_env.half_eye_width_taps) * ddr_phy_env.half_eye_width_taps;
     int64_t h2 = static_cast<int64_t>(ddr_phy_env.half_eye_height_vref) * ddr_phy_env.half_eye_height_vref;
     if (w2 == 0 || h2 == 0)
@@ -76,6 +135,7 @@ int32_t start_ddr4_phy_training(ddr_phy_telemetry_t *out_telem)
 {
     if (!out_telem)
         return -1;
+
     std::memset(out_telem, 0, sizeof(*out_telem));
 
     // Stage 1: Master Delay Line (MDL) 360-deg Tap Sweep
@@ -121,8 +181,15 @@ int32_t start_ddr4_phy_training(ddr_phy_telemetry_t *out_telem)
                 right = pbd;
             }
         }
-        if (left == 255)
+        if (left == 255) {
+            // clang-format off
+            LOG_DDR_ERROR("DDR4 Stage 4 PBD fail on bit=%u: corner=%d mdl=%u dqs_90=%u skew=%d vref=%u ami_active=%d",
+                b, ddr_phy_env.corner, detected_mdl, dqs_90deg, ddr_phy_env.pcb_dq_skew_taps[b], ddr_phy_env.true_eye_center_vref,
+                (ddr_phy_env.ami && ddr_phy_env.ami->top) ? ddr_phy_env.ami->top->is_active() : 0);
+            // clang-format on
             return -3;
+        }
+
         bit_centers[b] = static_cast<uint8_t>((left + right) / 2U);
         if (bit_centers[b] > latest_center)
             latest_center = bit_centers[b];
@@ -206,6 +273,19 @@ int32_t run_ddr4_phy_vt_tracking_tick(int32_t temp_delta_c)
     int32_t drift = live_mdl - static_cast<int32_t>(ddr_phy_env.last_vt_mdl_taps);
     if (drift > -2 && drift < 2)
         return 0;
+
+    if (ddr_phy_env.ami && ddr_phy_env.ami->top && ddr_phy_env.ami->top->is_active()) {
+        // clang-format off
+        int32_t base_temp = (ddr_phy_env.corner == DDR_CORNER_FF) ? 0 :
+                            (ddr_phy_env.corner == DDR_CORNER_SS) ? 95 :
+                                                                    25;
+        // clang-format on
+        int16_t new_temp = static_cast<int16_t>(base_temp + temp_delta_c);
+        if (ddr_phy_env.ami->cfg.temp_c != new_temp) {
+            ddr_phy_env.ami->cfg.temp_c = new_temp;
+            ddr_phy_env.ami->top->configure(ddr_phy_env.ami->cfg);
+        }
+    }
 
     ddr_phy_env.last_vt_mdl_taps = static_cast<uint32_t>(live_mdl);
     cdelay(4); /* Simulate DFI PHYUPD pause + shadow latch */

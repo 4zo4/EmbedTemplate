@@ -1,4 +1,3 @@
-
 DDRSIM_DIR := $(abspath $(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST)))))
 PROJECT_ROOT := $(abspath $(DDRSIM_DIR)/../..)
 COMMON_DIR := $(PROJECT_ROOT)/common
@@ -33,6 +32,10 @@ LITEDRAM_NAME ?= $(TARGET)
 LITEDRAM_GEN_DIR := $(PROJECT_ROOT)/build/$(TARGET)
 LITEDRAM_HDL = $(LITEDRAM_GEN_DIR)/gateware/$(LITEDRAM_NAME).v # integrated LiteDRAM HDLs for DDR4 Memory Controller and PHY
 
+IBISAMI_DIR ?= $(PROJECT_ROOT)/third_party/lib/ibisami
+IMPULSE_GEN := $(DDRSIM_DIR)/gen_ddr_impulse.py
+IMPULSE_CSVS := $(DDRSIM_DIR)/ddr4_channel_impulse.csv $(DDRSIM_DIR)/lpddr5_channel_impulse.csv
+
 # --- HDL Sources ---
 # Custom LPDDR5 PHY HDL sources
 PHY_HDL_SOURCES = \
@@ -44,6 +47,7 @@ PHY_HDL_SOURCES = \
 # --- C++ Sources ---
 CPP_SOURCES = \
 	$(DDRSIM_DIR)/ddr_cosim.cpp \
+	$(DDRSIM_DIR)/ddr_ami_channel.cpp \
 	$(DDRSIM_DIR)/ddr4_phy_training.cpp \
 	$(DDRSIM_DIR)/ddr4_phy_training_if.cpp \
 	$(DDRSIM_DIR)/lpddr5_phy_training.cpp \
@@ -75,8 +79,8 @@ OFLAGS ?= $(if $(filter 1,$(ENABLE_DEBUG)),-g -O0,-O3)
 
 VFLAGS := $(NFLAGS)
 PHY_VFLAGS = $(strip -I$(DDRSIM_HDL_DIR) $(NFLAGS))
-CFLAGS = $(strip -fPIC -ffunction-sections -fdata-sections $(OFLAGS) $(INC_FLAGS) -I$(PHY_BUILD_DIR) -DLOG_DIR=$(LOG_DIR))
-LDFLAGS = -Wl,--gc-sections -lpthread
+CFLAGS = $(strip -fPIC -ffunction-sections -fdata-sections $(OFLAGS) $(INC_FLAGS) -I$(PHY_BUILD_DIR) -DLOG_DIR=$(LOG_DIR) -DDDRSIM_DIR=$(DDRSIM_DIR) -DIBISAMI_DIR=$(IBISAMI_DIR))
+LDFLAGS = -Wl,--gc-sections -lpthread -ldl
 
 ifeq ($(ENABLE_DEBUG),1)
     VFLAGS += $(DFLAGS)
@@ -92,6 +96,7 @@ ifeq ($(ENABLE_TRACE),1)
 endif
 
 ifeq ($(ENABLE_TEST),1)
+	CPP_SOURCES := $(filter-out $(DDRSIM_DIR)/ddr_cosim.cpp,$(CPP_SOURCES))
     CPP_SOURCES += $(TEST_CPP_SOURCES)
     CFLAGS += -DENABLE_TEST=1
 endif
@@ -106,6 +111,9 @@ CUR_BUILD_FLAGS := TRACE=$(ENABLE_TRACE) TEST=$(ENABLE_TEST) DEBUG=$(ENABLE_DEBU
                    WAVE=$(WAVEFORM_NAME) PHY_WAVE=$(PHY_WAVEFORM_NAME) \
                    TRACE_DDR4_CH=$(TRACE_DDR4_CH) TRACE_LPDDR5_CH=$(TRACE_LPDDR5_CH)
 OLD_BUILD_FLAGS := $(shell cat $(BUILD_FLAGS_FILE) 2>/dev/null)
+
+$(IMPULSE_CSVS): $(IMPULSE_GEN)
+	@cd $(DDRSIM_DIR) && $(IMPULSE_GEN)
 
 ifneq ($(CUR_BUILD_FLAGS),$(OLD_BUILD_FLAGS))
 .PHONY: $(TARGET_PATH)
@@ -141,7 +149,7 @@ $(PHY_LIB): $(PHY_HDL_SOURCES)
 		-CFLAGS "$(CFLAGS)" \
 		--build 2>&1 | tr -s ' '
 
-$(TARGET_PATH): $(LITEDRAM_HDL) $(PHY_LIB) $(CPP_SOURCES)
+$(TARGET_PATH): $(LITEDRAM_HDL) $(PHY_LIB) $(CPP_SOURCES) $(IMPULSE_CSVS)
 ifneq ($(CUR_BUILD_FLAGS),$(OLD_BUILD_FLAGS))
 	@$(MAKE) clean_obj
 endif
@@ -170,5 +178,7 @@ clean_obj:
 clean: clean_obj
 	@echo "Cleaning generated LiteDRAM RTL..."
 	@rm -rf $(LITEDRAM_GEN_DIR)
+	@echo "Cleaning impulse csv..."
+	@rm -f $(IMPULSE_CSVS)
 
 .PHONY: all gen trace clean clean_obj wave debug

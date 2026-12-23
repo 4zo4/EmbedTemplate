@@ -8,6 +8,7 @@
 #include "Vlpddr5_phy___024root.h" // Access to root scope (required for public signals)
 
 #define DDR_SIM_HOST
+#include "ddr_ami_channel.h"
 #include "ddr_sim.h"
 #include "ddr_sim_lpddr5.h"
 #include "ddr_phy_training_if.h"
@@ -21,10 +22,6 @@ extern "C" {
 #include "generated/sdram_phy.h"
 }
 
-namespace {
-ddr_sim::PhyPinOps init_lpddr5_PinOps(Vlpddr5_phy *dut);
-}
-
 #define INVALID_CH 0xFFU
 
 #define DDR_TEMP_MIN_C (-50)
@@ -34,13 +31,31 @@ ddr_sim::PhyPinOps init_lpddr5_PinOps(Vlpddr5_phy *dut);
 #define DDR_DCD_MIN (-15)
 #define DDR_DCD_MAX (15)
 
+typedef struct Lpddr5ChAmiState {
+    uint8_t mr12_vref_ca;
+    uint8_t mr14_vref_dq_l;
+    uint8_t mr15_vref_dq_u;
+    uint8_t last_mpc_op;
+} Lpddr5ChAmiState_t;
+
+typedef struct Lpddr5ChAmi {
+    ddr_sim::DdrAmiChannel *top;
+    ddr_sim::AmiEqConfig    cfg;
+    Lpddr5ChAmiState_t      state;
+} Lpddr5ChAmi_t;
+
 typedef struct Lpddr5ChSim {
     int                          ch; // system channel id
     Vlpddr5_phy                 *top;
     VerilatedVcdC               *tfp;
     vluint64_t                   sim_time;
     ddr_sim::Lpddr5TrainingCtrl *pmu;
+    Lpddr5ChAmi_t               *ami;
 } Lpddr5ChSim_t;
+
+namespace {
+ddr_sim::PhyPinOps init_lpddr5_PinOps(Lpddr5ChSim_t *ch);
+}
 
 static Lpddr5ChSim_t ddr5[DDR_NUM_LPDDR5_CHANNELS]{};
 
@@ -105,6 +120,33 @@ static inline void setNibble64(QData &reg, uint8_t idx, uint8_t val)
     reg = (reg & ~(0xFULL << shift)) | (static_cast<QData>(val & 0xFU) << shift);
 }
 
+static inline uint8_t getNibble64(QData reg, uint8_t idx)
+{
+    uint32_t shift = (idx & 0xFU) * 4U;
+    return static_cast<uint8_t>((reg >> shift) & 0xFU);
+}
+
+static inline void unpackNibbles64(QData reg, uint8_t out[16])
+{
+    for (uint8_t b = 0; b < 16; ++b) {
+        out[b] = getNibble64(reg, b);
+    }
+}
+
+static void init_ami(int ch)
+{
+    ddr5[ch].ami = new Lpddr5ChAmi_t{};
+    ddr5[ch].ami->top = new ddr_sim::DdrAmiChannel();
+    ddr5[ch].ami->state.mr12_vref_ca = 64;
+    ddr5[ch].ami->state.mr14_vref_dq_l = 64;
+    ddr5[ch].ami->state.mr15_vref_dq_u = 64;
+    ddr5[ch].ami->state.last_mpc_op = 0;
+
+    std::string base = STR(IBISAMI_DIR);
+    std::string impulse_csv = std::string(STR(DDRSIM_DIR)) + "/lpddr5_channel_impulse.csv";
+    ddr5[ch].ami->top->init(base + "/example_tx.so", base + "/example_rx.so", impulse_csv);
+}
+
 void init_lpddr5_top()
 {
     sim_step[1] = simStepCycles;
@@ -113,7 +155,8 @@ void init_lpddr5_top()
     for (int ch = 0; ch < DDR_NUM_LPDDR5_CHANNELS; ch++) {
         Vlpddr5_phy *top = new Vlpddr5_phy;
         ddr5[ch].top = top;
-        ddr5[ch].pmu = new ddr_sim::Lpddr5TrainingCtrl(init_lpddr5_PinOps(top));
+        init_ami(ch);
+        ddr5[ch].pmu = new ddr_sim::Lpddr5TrainingCtrl(init_lpddr5_PinOps(&ddr5[ch]));
 #if (DDR_NUM_LPDDR5_CHANNELS > 0) && defined(ENABLE_TRACE) && (ENABLE_TRACE == 1)
         if (ch == TRACE_LPDDR5_CH) {
             VerilatedVcdC *tfp = new VerilatedVcdC;
@@ -173,6 +216,8 @@ void close_lpddr5_top()
             delete ddr5[ch].tfp;
         }
 #endif
+        delete ddr5[ch].ami->top;
+        delete ddr5[ch].ami;
         delete ddr5[ch].pmu;
         delete ddr5[ch].top;
     }
@@ -183,9 +228,20 @@ static constexpr uint32_t LPDDR5_DIRTY_VOLT_MASK = BIT(offsetof(DdrMboxLpddr5, v
 static constexpr uint32_t LPDDR5_DIRTY_DCD_MASK = BIT(offsetof(DdrMboxLpddr5, injected_dcd) >> 2);
 static constexpr uint32_t LPDDR5_PVT_DIRTY_MASK = LPDDR5_DIRTY_TEMP_MASK | LPDDR5_DIRTY_VOLT_MASK | LPDDR5_DIRTY_DCD_MASK;
 
+static void lpddr5_update_ami(Lpddr5ChAmi_t *ami, Vlpddr5_phy *top)
+{
+    if (ami && ami->top && ami->top->is_active()) {
+        ami->cfg.temp_c = static_cast<int16_t>(top->temp_c);
+        ami->cfg.volt_delta_mv = static_cast<int8_t>(top->volt_delta_mv);
+        ami->cfg.dcd_taps = static_cast<int8_t>(top->injected_dcd);
+        ami->top->configure(ami->cfg);
+    }
+}
+
 int lpddr5_post_training(DdrMboxLpddr5 &mbox, int ch, uint32_t event_notify)
 {
     ddr_sim::Lpddr5TrainingCtrl &pmu = *ddr5[ch].pmu;
+    Lpddr5ChAmi_t               *ami = ddr5[ch].ami;
     Vlpddr5_phy                 *top = ddr5[ch].top;
 
     if (event_notify & EVT_DDR_CTRL_UPDATE) {
@@ -240,6 +296,7 @@ int lpddr5_post_training(DdrMboxLpddr5 &mbox, int ch, uint32_t event_notify)
         if (mbox.ctrl & DDR_CTRL_RUN_PERIODIC_TRACK)
             mbox.ctrl &= ~DDR_CTRL_RUN_PERIODIC_TRACK;
 
+        lpddr5_update_ami(ami, top);
         pmu.Tick(2);
         pmu.RunPeriodicTracking();
         const auto &r = pmu.results();
@@ -263,6 +320,7 @@ int lpddr5_post_training(DdrMboxLpddr5 &mbox, int ch, uint32_t event_notify)
 int lpddr5_training(DdrMboxLpddr5 &mbox, int ch, uint32_t event_notify)
 {
     ddr_sim::Lpddr5TrainingCtrl &pmu = *ddr5[ch].pmu;
+    Lpddr5ChAmi_t               *ami = ddr5[ch].ami;
     Vlpddr5_phy                 *top = ddr5[ch].top;
 
     int16_t temp_c = DDR_GET_TEMP(mbox.config);
@@ -284,6 +342,8 @@ int lpddr5_training(DdrMboxLpddr5 &mbox, int ch, uint32_t event_notify)
     LOG_DDR_INFO("Running LPDDR5 6-stage PHY training (channel %d corner=0x%02x, temp=%d°C, mask=0x%02x)...",
                 ddr5[ch].ch, corner, temp_c, mask);
     // clang-format on
+
+    lpddr5_update_ami(ami, top);
 
     bool        ok = pmu.RunTraining(mask);
     const auto &r = pmu.results();
@@ -363,19 +423,38 @@ namespace {
 
 // Initializes and returns a set of PHY pin operation callbacks for the given LPDDR5 PHY simulation instance.
 // These callbacks provide an interface for performing MRW, MRR, MPC, FIFO, and other PHY-level operations in simulation.
-ddr_sim::PhyPinOps init_lpddr5_PinOps(Vlpddr5_phy *dut)
+ddr_sim::PhyPinOps init_lpddr5_PinOps(Lpddr5ChSim_t *ch)
 {
+    Vlpddr5_phy   *dut = ch->top;
+    Lpddr5ChAmi_t *ami = ch->ami;
+
     ddr_sim::PhyPinOps ops{};
 
     ops.tick = [](uint32_t n) { simStepCycles(n); };
 
-    ops.mrw = [dut](uint8_t addr, uint8_t val) {
-        dut->trn_mrw_addr = addr & 0x7FU;
+    ops.mrw = [ami, dut](uint8_t addr, uint8_t val) {
+        uint8_t mr = addr & 0x7FU;
+        dut->trn_mrw_addr = mr;
         dut->trn_mrw_data = val;
         dut->trn_mrw_valid = 1;
         simStepCycles(1);
         dut->trn_mrw_valid = 0;
         simStepCycles(1);
+
+        // Track LPDDR5 VREF & DRAM DFE Mode Registers for IBIS-AMI evaluation
+        if (mr == 0x0CU) { // MR12: VREF(CA)
+            ami->state.mr12_vref_ca = val & 0x7FU;
+        } else if (mr == 0x0EU) { // MR14: VREF(DQ[7:0])
+            ami->state.mr14_vref_dq_l = val & 0x7FU;
+        } else if (mr == 0x0FU) { // MR15: VREF(DQ[15:8])
+            ami->state.mr15_vref_dq_u = val & 0x7FU;
+        } else if (mr == 0x18U && ami) { // MR24: DFE Quantity (bit 7 = dfes)
+            int new_dfe_mode = (val & 0x80U) ? 2 : 0;
+            if (ami->cfg.dfe_mode != new_dfe_mode) {
+                ami->cfg.dfe_mode = new_dfe_mode;
+                ami->top->configure(ami->cfg);
+            }
+        }
     };
 
     ops.mrr = [dut](uint8_t addr) -> uint8_t {
@@ -392,13 +471,16 @@ ddr_sim::PhyPinOps init_lpddr5_PinOps(Vlpddr5_phy *dut)
         return static_cast<uint8_t>(dut->phy_mrr_data);
     };
 
-    ops.mpc = [dut](uint8_t op) {
+    ops.mpc = [ami, dut](uint8_t op) {
+        if (ami)
+            ami->state.last_mpc_op = op;
         dut->trn_mpc_op = op;
         dut->trn_mpc_valid = 1;
         simStepCycles(1);
         dut->trn_mpc_valid = 0;
     };
 
+    // Stage 5 Write Eye & Deskew: pass DQ through IBIS-AMI TX->Channel->DRAM RX
     ops.wr_fifo = [dut](uint16_t dq, uint8_t dmi) {
         dut->trn_wr_fifo_data = dq;
         dut->trn_wr_fifo_dmi = dmi & 0x3U;
@@ -408,24 +490,50 @@ ddr_sim::PhyPinOps init_lpddr5_PinOps(Vlpddr5_phy *dut)
         simStepCycles(1);
     };
 
-    ops.rd_fifo = [dut](bool *valid) -> uint16_t {
+    ops.rd_fifo = [ami, dut](bool *valid) -> uint16_t {
         dut->trn_rd_fifo_valid = 1;
         simStepCycles(1);
         dut->trn_rd_fifo_valid = 0;
         simStepCycles(1);
+
+        bool is_valid = (dut->phy_rd_data_valid != 0);
         if (valid) {
-            *valid = (dut->phy_rd_data_valid != 0);
+            *valid = is_valid;
         }
-        return static_cast<uint16_t>(dut->phy_rd_data);
+
+        uint16_t rd = static_cast<uint16_t>(dut->phy_rd_data);
+
+        if (is_valid && ami && ami->top && ami->top->is_active()) {
+            uint8_t wr_skew[16], tx_pbd[16];
+            unpackNibbles64(dut->chan_wr_skew, wr_skew);
+            unpackNibbles64(dut->phy_dq_tx_pbd, tx_pbd);
+            uint16_t rd_l = ami->top->apply_channel_16b(
+                rd, ami->state.mr14_vref_dq_l, dut->phy_dq_tx_tap, wr_skew, tx_pbd, true
+            );
+            uint16_t rd_u = ami->top->apply_channel_16b(
+                rd, ami->state.mr15_vref_dq_u, dut->phy_dq_tx_tap, wr_skew, tx_pbd, true
+            );
+            rd = (rd_l & 0x00FFU) | (rd_u & 0xFF00U);
+        }
+        return rd;
     };
 
-    ops.cbt_pulse = [dut](uint8_t ca_pat) -> uint16_t {
+    // Stage 2 Command Bus Training (CA delay tap x MR12 VREF(CA))
+    ops.cbt_pulse = [ami, dut](uint8_t ca_pat) -> uint16_t {
         dut->trn_cbt_ca_in = ca_pat & 0x7FU;
         dut->trn_cbt_ca_valid = 1;
         simStepCycles(1);
         dut->trn_cbt_ca_valid = 0;
         simStepCycles(1);
-        return static_cast<uint16_t>(dut->phy_rd_data);
+
+        uint16_t fb = static_cast<uint16_t>(dut->phy_rd_data);
+        if (ami && ami->top->is_active()) {
+            uint8_t flat_skew[16] = {8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8};
+            fb = ami->top->apply_channel_16b(
+                fb, ami->state.mr12_vref_ca, dut->phy_ca_tap, flat_skew, flat_skew, true
+            );
+        }
+        return fb;
     };
 
     ops.ctrl_wr_fifo = [dut](uint16_t dq, uint8_t dmi) {
@@ -435,21 +543,39 @@ ddr_sim::PhyPinOps init_lpddr5_PinOps(Vlpddr5_phy *dut)
         simStepCycles(1);
         dut->ctrl_wr_valid = 0;
         simStepCycles(1);
+        // clang-format off
+        LOG_DDR_DEBUG("LPDDR5 ctrl_wr_fifo: dq=0x%04x dmi=0x%x phy_dq_tx_tap=%u chan_wr_skew=0x%016llx",
+            dq, dmi & 0x03U, static_cast<uint8_t>(dut->phy_dq_tx_tap), static_cast<unsigned long long>(dut->chan_wr_skew));
+        // clang-format on
     };
 
     ops.ctrl_rd_fifo = [dut](uint8_t *dmi_out, bool *valid_out) -> uint16_t {
         dut->ctrl_rd_valid = 1;
         simStepCycles(1);
         dut->ctrl_rd_valid = 0;
-        simStepCycles(2); // 1 cycle for DRAM RD_FIFO out + 1 cycle for PHY registered capture
 
-        if (dmi_out) {
-            *dmi_out = static_cast<uint8_t>(dut->phy_rd_dmi & 0x03U);
+        bool valid = false;
+        int  wait = 0;
+        for (; wait < 4; ++wait) {
+            if (dut->phy_rd_data_valid) {
+                valid = true;
+                break;
+            }
+            simStepCycles(1);
         }
-        if (valid_out) {
-            *valid_out = (dut->phy_rd_data_valid != 0);
-        }
-        return static_cast<uint16_t>(dut->phy_rd_data);
+
+        uint8_t  dmi = static_cast<uint8_t>(dut->phy_rd_dmi & 0x03U);
+        uint16_t data = static_cast<uint16_t>(dut->phy_rd_data);
+        if (dmi_out)
+            *dmi_out = dmi;
+        if (valid_out)
+            *valid_out = valid;
+
+        // clang-format off
+        LOG_DDR_DEBUG("LPDDR5 ctrl_rd_fifo: valid=%u wait=%d data=0x%04x dmi=0x%x phy_rdqs_rx_tap=%u",
+            valid ? 1U : 0U, wait, data, dmi, static_cast<uint8_t>(dut->phy_rdqs_rx_tap));
+        // clang-format on
+        return data;
     };
 
     ops.set_ca_tap = [dut](uint8_t t) { dut->phy_ca_tap = t; };
@@ -464,7 +590,21 @@ ddr_sim::PhyPinOps init_lpddr5_PinOps(Vlpddr5_phy *dut)
     ops.set_dfi_init_start = [dut](bool en) { dut->dfi_init_start = en ? 1 : 0; };
     ops.set_trn_done = [dut](bool dn) { dut->trn_done = dn ? 1 : 0; };
     ops.get_zq_calibrated = [dut]() -> bool { return dut->zq_calibrated != 0; };
-    ops.get_phy_rd_data = [dut]() -> uint16_t { return static_cast<uint16_t>(dut->phy_rd_data); };
+
+    // Stage 4 Read Training: apply IBIS-AMI channel during MPC_RD_DQ_CAL (0x01)
+    ops.get_phy_rd_data = [ami, dut]() -> uint16_t {
+        uint16_t rd = static_cast<uint16_t>(dut->phy_rd_data);
+        if (ami && ami->top->is_active() &&
+            ami->state.last_mpc_op == 0x01U && rd != 0xDEADU) {
+            uint8_t rd_skew[16], rx_pbd[16];
+            unpackNibbles64(dut->chan_rd_skew, rd_skew);
+            unpackNibbles64(dut->phy_dq_rx_pbd, rx_pbd);
+            rd = ami->top->apply_channel_16b(
+                rd, dut->phy_host_rx_vref, dut->phy_rdqs_rx_tap, rd_skew, rx_pbd, false
+            );
+        }
+        return rd;
+    };
 
     return ops;
 }
