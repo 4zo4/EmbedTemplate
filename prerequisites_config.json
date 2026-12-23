@@ -131,12 +131,6 @@
           "type": "tools",
           "tag": "v3.4.1", "clone_depth": 1,
           "patch": "third_party/lib/port/ibisami/v3.4.1_ibisami_patch.patch",
-          "copy": [
-            {
-              "src": "third_party/lib/port/ibisami/ami_param_parser.hpp",
-              "dst": "include/ami_param_parser.hpp"
-            }
-          ],
           "symlink": "third_party/lib/ibisami"
         }
       ]
