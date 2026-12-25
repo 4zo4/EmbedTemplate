@@ -69,7 +69,9 @@ static void init_ami(uint32_t config)
 
 void init_ddr4_phy_training(uint32_t config)
 {
+    Ddr4ChAmi_t *prev_ami = ddr_phy_env.ami; // preserve previous ami for retraining
     std::memset(&ddr_phy_env, 0, sizeof(ddr_phy_env));
+    ddr_phy_env.ami = prev_ami;
     ddr_phy_env.corner = static_cast<ddr_process_corner_t>(DDR_GET_PROCESS_CORNER(config));
     init_ami(config);
 

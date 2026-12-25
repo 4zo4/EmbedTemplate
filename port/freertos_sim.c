@@ -243,8 +243,9 @@ void sim_start(void)
         vTaskResume(xHwHandle);
         suspended &= ~SIM_SUSPENDED;
         if (DDR_NUM_LPDDR5_CHANNELS) {
+            uint32_t config = DDR_CFG_PROCESS_CORNER(DDR_PROCESS_CORNER_TT) | DDR_CFG_TEMP(sim_ctx.mem_temp_mC / 1000);
             for (int n = 0; n < DDR_NUM_LPDDR5_CHANNELS; n++)
-                init_ddr(DDR_CH_LPDDR5 + n, MEM_TYPE_LPDDR5, DDR_PROCESS_CORNER_TT, sim_ctx.mem_temp_mC / 1000);
+                init_ddr(DDR_CH_LPDDR5 + n, MEM_TYPE_LPDDR5, config);
             test_ddr(DDR_LPDDR5_CHANNELS_MASK, DDR_INTERLEAVE_CONTIGUOUS);
         }
     }

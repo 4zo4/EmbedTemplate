@@ -40,6 +40,7 @@ int test_ddr(uint32_t ch_mask, ddr_interleave_mode_t mode);
 static int test_sysctrl_ddr_interleaving(volatile DdrSysctrl *sysctrl, volatile uint32_t *dram);
 static int test_sysctrl_ddr_cross_stripe_split(volatile DdrSysctrl *sysctrl, uint8_t mode, const char *mode_name);
 static int test_sysctrl_ddr_lpddr5_mode_register(void);
+static int test_sysctrl_ddr_channel_impairments(int ch, uint8_t mem_type);
 
 int test_sysctrl_ddr(char *args)
 {
@@ -54,29 +55,31 @@ int test_sysctrl_ddr(char *args)
     for (int n = 0; n < DDR_NUM_CHANNELS; n++) {
         for (int p = 0; p < num_profiles; p++) {
             // clang-format off
-            LOG_SYSCTRL_TEST_INFO("[DDR] Configuring %s channel %d profile %s(%u) and kicking training...",
+            LOG_SYSCTRL_TEST_INFO("Configuring %s channel %d profile %s(%u) and kicking training...",
                 get_mem_name(ddr_cfg[n].ch), ddr_cfg[n].ch, corner_name(profile[p], true), profile[p]);
             // clang-format on
-            int ret = init_ddr(ddr_cfg[n].ch, ddr_cfg[n].mem_type, profile[p], 20); // Init each corner profile at 20°C
+            uint32_t config = DDR_CFG_PROCESS_CORNER(profile[p]) | DDR_CFG_TEMP(20);
+            int      ret = init_ddr(ddr_cfg[n].ch, ddr_cfg[n].mem_type, config); // Init each corner profile at 20°C
             if (ret != 0) {
                 rc = ret;
                 // clang-format off
-                LOG_SYSCTRL_TEST_ERROR("[DDR] DRAM initialization failed for %s(%u) profile=%s(%u) with rc=%d",
+                LOG_SYSCTRL_TEST_ERROR("DRAM initialization failed for %s(%u) profile=%s(%u) with rc=%d",
                     get_mem_name(ddr_cfg[n].ch), ddr_cfg[n].mem_type, ddr_cfg[n].ch, corner_name(profile[p], true), profile[p], ret);
                 // clang-format on
             }
         }
+        rc += test_sysctrl_ddr_channel_impairments(ddr_cfg[n].ch, ddr_cfg[n].mem_type);
     }
 
     if (rc == 0) {
         volatile DdrSysctrl *sysctrl = (volatile DdrSysctrl *)(MMIO_USER_BASE + DDR_SYSCTRL_OFFSET);
         volatile uint32_t   *dram = (volatile uint32_t *)DDR_DRAM_BASE;
 
+        rc += test_sysctrl_ddr_lpddr5_mode_register();
         rc += test_ddr(DDR_ALL_CHANNELS_MASK, DDR_INTERLEAVE_CONTIGUOUS);
         rc += test_sysctrl_ddr_interleaving(sysctrl, dram);
         rc += test_sysctrl_ddr_cross_stripe_split(sysctrl, DDR_INTERLEAVE_CACHELINE_64, "CACHELINE_64");
         rc += test_sysctrl_ddr_cross_stripe_split(sysctrl, DDR_INTERLEAVE_XOR_HASH, "XOR_HASH");
-        rc += test_sysctrl_ddr_lpddr5_mode_register();
     }
     return rc;
 }
@@ -94,7 +97,7 @@ static int test_sysctrl_ddr_cross_stripe_split(volatile DdrSysctrl *sysctrl, uin
     uint64_t got64 = *(volatile uint64_t *)(dram_u8 + 0x3CU);
     if (got64 != pat64) {
         // clang-format off
-        LOG_SYSCTRL_TEST_ERROR("[DDR] %s 64-bit cross-stripe mismatch exp=0x%016llx got=0x%016llx",
+        LOG_SYSCTRL_TEST_ERROR("%s 64-bit cross-stripe mismatch exp=0x%016llx got=0x%016llx",
             mode_name, (unsigned long long)pat64, (unsigned long long)got64);
         // clang-format on
         return -1;
@@ -105,7 +108,7 @@ static int test_sysctrl_ddr_cross_stripe_split(volatile DdrSysctrl *sysctrl, uin
         uint8_t exp_b = (uint8_t)((pat64 >> (b * 8U)) & 0xFFU);
         uint8_t got_b = dram_u8[0x3CU + b];
         if (got_b != exp_b) {
-            LOG_SYSCTRL_TEST_ERROR("[DDR] %s seam byte[%u] mismatch exp=0x%02x got=0x%02x", mode_name, b, exp_b, got_b);
+            LOG_SYSCTRL_TEST_ERROR("%s seam byte[%u] mismatch exp=0x%02x got=0x%02x", mode_name, b, exp_b, got_b);
             return -1;
         }
     }
@@ -115,7 +118,7 @@ static int test_sysctrl_ddr_cross_stripe_split(volatile DdrSysctrl *sysctrl, uin
     *(volatile uint32_t *)(dram_u8 + 0x3DU) = pat32;
     uint32_t got32 = *(volatile uint32_t *)(dram_u8 + 0x3DU);
     if (got32 != pat32) {
-        LOG_SYSCTRL_TEST_ERROR("[DDR] %s 32-bit odd cross-stripe mismatch exp=0x%08x got=0x%08x", mode_name, pat32, got32);
+        LOG_SYSCTRL_TEST_ERROR("%s 32-bit odd cross-stripe mismatch exp=0x%08x got=0x%08x", mode_name, pat32, got32);
         return -1;
     }
 
@@ -124,11 +127,11 @@ static int test_sysctrl_ddr_cross_stripe_split(volatile DdrSysctrl *sysctrl, uin
     *(volatile uint16_t *)(dram_u8 + 0x3FU) = pat16;
     uint16_t got16 = *(volatile uint16_t *)(dram_u8 + 0x3FU);
     if (got16 != pat16) {
-        LOG_SYSCTRL_TEST_ERROR("[DDR] %s 16-bit cross-stripe mismatch exp=0x%04x got=0x%04x", mode_name, pat16, got16);
+        LOG_SYSCTRL_TEST_ERROR("%s 16-bit cross-stripe mismatch exp=0x%04x got=0x%04x", mode_name, pat16, got16);
         return -1;
     }
 
-    LOG_SYSCTRL_TEST_INFO("[DDR] %s cross-stripe split PASS (16/32/64-bit across 0x40 seam)", mode_name);
+    LOG_SYSCTRL_TEST_INFO("%s cross-stripe split PASS (16/32/64-bit across 0x40 seam)", mode_name);
     return 0;
 }
 
@@ -160,12 +163,12 @@ static int test_sysctrl_ddr_interleaving(volatile DdrSysctrl *sysctrl, volatile 
             uint32_t exp = 0xC0000000U | (ch << 16U) | w;
             uint32_t got = dram[base_idx + w];
             if (got != exp) {
-                LOG_SYSCTRL_TEST_ERROR("[DDR] CONTIGUOUS mismatch ch=%u w=%u exp=0x%08x got=0x%08x", ch, w, exp, got);
+                LOG_SYSCTRL_TEST_ERROR("CONTIGUOUS mismatch ch=%u w=%u exp=0x%08x got=0x%08x", ch, w, exp, got);
                 return -1;
             }
         }
     }
-    LOG_SYSCTRL_TEST_INFO("[DDR] Interleave CONTIGUOUS mode PASS (%u channels)", num_ch);
+    LOG_SYSCTRL_TEST_INFO("Interleave CONTIGUOUS mode PASS (%u channels)", num_ch);
 
     /* 2. CACHELINE_64 MODE: Write sequential 64B stripes, then inspect physical channels */
     sysctrl->interleave_mode = DDR_INTERLEAVE_CACHELINE_64;
@@ -181,7 +184,7 @@ static int test_sysctrl_ddr_interleaving(volatile DdrSysctrl *sysctrl, volatile 
         uint32_t exp = 0x64000000U | s;
         uint32_t got = dram[s * stripe_words];
         if (got != exp) {
-            LOG_SYSCTRL_TEST_ERROR("[DDR] CACHELINE_64 readback mismatch stripe=%u exp=0x%08x got=0x%08x", s, exp, got);
+            LOG_SYSCTRL_TEST_ERROR("CACHELINE_64 readback mismatch stripe=%u exp=0x%08x got=0x%08x", s, exp, got);
             return -1;
         }
     }
@@ -195,11 +198,11 @@ static int test_sysctrl_ddr_interleaving(volatile DdrSysctrl *sysctrl, volatile 
         uint32_t exp = 0x64000000U | s;
         uint32_t got = dram[phys_word_idx];
         if (got != exp) {
-            LOG_SYSCTRL_TEST_ERROR("[DDR] CACHELINE_64 physical placement mismatch stripe=%u ch=%u exp=0x%08x got=0x%08x", s, exp_ch, exp, got);
+            LOG_SYSCTRL_TEST_ERROR("CACHELINE_64 physical placement mismatch stripe=%u ch=%u exp=0x%08x got=0x%08x", s, exp_ch, exp, got);
             return -1;
         }
     }
-    LOG_SYSCTRL_TEST_INFO("[DDR] Interleave CACHELINE_64 mode PASS (physical stripe placement verified)");
+    LOG_SYSCTRL_TEST_INFO("Interleave CACHELINE_64 mode PASS (physical stripe placement verified)");
 
     /* 3. XOR_HASH MODE: Verify XOR channel selection across 4KB page boundary (bit 12) */
     sysctrl->interleave_mode = DDR_INTERLEAVE_XOR_HASH;
@@ -211,7 +214,7 @@ static int test_sysctrl_ddr_interleaving(volatile DdrSysctrl *sysctrl, volatile 
     dram[off1_word] = 0xA5A51111U;
 
     if (dram[off0_word] != 0xA5A50000U || dram[off1_word] != 0xA5A51111U) {
-        LOG_SYSCTRL_TEST_ERROR("[DDR] XOR_HASH readback failed");
+        LOG_SYSCTRL_TEST_ERROR("XOR_HASH readback failed");
         return -1;
     }
 
@@ -220,10 +223,10 @@ static int test_sysctrl_ddr_interleaving(volatile DdrSysctrl *sysctrl, volatile 
     const uint32_t xor_exp_ch = 1U & ch_mask;
     const uint32_t xor_phys_word = (xor_exp_ch * contig_words) + ((0x1000U >> k) / sizeof(uint32_t));
     if (dram[xor_phys_word] != 0xA5A51111U) {
-        LOG_SYSCTRL_TEST_ERROR("[DDR] XOR_HASH physical placement mismatch ch=%u exp=0xA5A51111 got=0x%08x", xor_exp_ch, dram[xor_phys_word]);
+        LOG_SYSCTRL_TEST_ERROR("XOR_HASH physical placement mismatch ch=%u exp=0xA5A51111 got=0x%08x", xor_exp_ch, dram[xor_phys_word]);
         return -1;
     }
-    LOG_SYSCTRL_TEST_INFO("[DDR] Interleave XOR_HASH mode PASS");
+    LOG_SYSCTRL_TEST_INFO("Interleave XOR_HASH mode PASS");
 
     /* Restore default CACHELINE_64 mode for normal system operation */
     sysctrl->interleave_mode = DDR_INTERLEAVE_CACHELINE_64;
@@ -248,33 +251,96 @@ static int test_sysctrl_ddr_lpddr5_mode_register(void)
     if (DDR_NUM_LPDDR5_CHANNELS == 0)
         return 0;
 
-    int     ch = DDR_NUM_DDR4_CHANNELS;
+    int     ch = DDR_NUM_DDR4_CHANNELS + 0;
     int32_t temp_c = 85;
     int32_t droop_mv = (temp_c > 25) ? (-((temp_c - 25) * 4) / 10) : 0;
     lpddr5_notify_pvt_update(ch, temp_c, droop_mv); // system channel
     lpddr5_mr_map_R_MR4_t m4 = MR4(0);              // Read MR4 from LPDDR5 channel 0
     lpddr5_mr_map_R_MR4_t m4_2nd_read = MR4(0);     // 2nd read: TUF must auto-clear to 0 while refresh_multiplier remains 0x09
     // clang-format off
-    LOG_SYSCTRL_TEST_INFO("[DDR] LPDDR5 channel %d (temp=%d°C) MR4=0x%02x (rm=0x%02x, zquf=%u, zq_init=%u, tuf=%u)",
+    LOG_SYSCTRL_TEST_INFO("LPDDR5 channel %d (temp=%d°C) MR4=0x%02x (rm=0x%02x, zquf=%u, zq_init=%u, tuf=%u)",
                           ch, temp_c, m4.all, m4.f.refresh_multiplier, m4.f.zquf, m4.f.zq_initiator, m4.f.tuf);
     // clang-format on
     /* At 85C, lpddr5_dram_model.sv sets refresh_multiplier = 5'b01001 (0x09 = 1x refresh) */
     if (m4.f.refresh_multiplier != 0x09U) {
-        LOG_SYSCTRL_TEST_ERROR("[DDR] MR4 refresh_multiplier mismatch at temp=%d°C exp=0x09 got=0x%02x", temp_c, m4.f.refresh_multiplier);
+        LOG_SYSCTRL_TEST_ERROR("MR4 refresh_multiplier mismatch at temp=%d°C exp=0x09 got=0x%02x", temp_c, m4.f.refresh_multiplier);
         return -1;
     }
     if (m4.f.tuf != 1U) {
-        LOG_SYSCTRL_TEST_ERROR("[DDR] MR4 TUF not set on refresh multiplier change at temp=%d°C (MR4=0x%02x)", temp_c, m4.all);
+        LOG_SYSCTRL_TEST_ERROR("MR4 TUF not set on refresh multiplier change at temp=%d°C (MR4=0x%02x)", temp_c, m4.all);
         return -1;
     }
     // clang-format off
-    LOG_SYSCTRL_TEST_INFO("[DDR] LPDDR5 channel %d (temp=%d°C) 2nd MR4=0x%02x read (rm=0x%02x, tuf=%u)",
+    LOG_SYSCTRL_TEST_INFO("LPDDR5 channel %d (temp=%d°C) 2nd MR4=0x%02x read (rm=0x%02x, tuf=%u)",
                           ch, temp_c, m4_2nd_read.all, m4_2nd_read.f.refresh_multiplier, m4_2nd_read.f.tuf);
     // clang-format on
     if (m4_2nd_read.f.tuf != 0U || m4_2nd_read.f.refresh_multiplier != 0x09U) {
-        LOG_SYSCTRL_TEST_ERROR("[DDR] MR4 TUF did not auto-clear on 2nd read (exp=0x09 got=0x%02x)", m4_2nd_read.all);
+        LOG_SYSCTRL_TEST_ERROR("MR4 TUF did not auto-clear on 2nd read (exp=0x09 got=0x%02x)", m4_2nd_read.all);
         return -1;
     }
+    return 0;
+}
+
+#define DDR_MBOX ((volatile DdrMbox *)DDR_MBOX_BASE)
+#define DDR_CH_APERTURE_SIZE (DDR_MEM_APERTURE_SIZE / DDR_NUM_CHANNELS)
+static int test_sysctrl_ddr_channel_impairments(int ch, uint8_t mem_type)
+{
+    volatile uint64_t *dram = (volatile uint64_t *)(DDR_DRAM_BASE + ((uintptr_t)ch * DDR_CH_APERTURE_SIZE) + 0x100UL);
+    const uint64_t     pattern = 0xDEADBEEFCAFEBABEULL;
+
+    LOG_SYSCTRL_TEST_INFO("Initiating DDR channel %d impairments...", ch);
+
+    // 1. Pre-training severe impairment -> must fail with DDR_STATUS_TRAIN_ERR
+    uint32_t config = DDR_CFG_PROCESS_CORNER(DDR_PROCESS_CORNER_SS) |
+        DDR_CFG_TEMP(85) |
+        DDR_CFG_JITTER_HALF_TAPS(15) |
+        DDR_CFG_NOISE_4MV(30) |
+        DDR_CFG_ISI_3PCT(30);
+    if (init_ddr(ch, mem_type, config) == 0) {
+        // clang-format off
+        LOG_SYSCTRL_TEST_ERROR("%s: %s channel %d expected TRAIN_ERR on closed eye (DDR mbox status=0x%08x)",
+            __func__, get_mem_name(ch), ch, DDR_MBOX[ch].status);
+        // clang-format on
+        return -1;
+    }
+
+    // 2. Clean nominal boot training
+    if (init_ddr(ch, mem_type, DDR_CFG_PROCESS_CORNER(DDR_PROCESS_CORNER_TT) | DDR_CFG_TEMP(25)) != 0) {
+        LOG_SYSCTRL_TEST_ERROR("%s: Clean recovery init_ddr failed on %s channel %d", __func__, get_mem_name(ch), ch);
+        return -1;
+    }
+    *dram = pattern;
+    if (*dram != pattern) {
+        LOG_SYSCTRL_TEST_ERROR("%s: Clean DRAM R/W mismatch on %s channel %d", __func__, get_mem_name(ch), ch);
+        return -1;
+    }
+
+    // 3. Post-training runtime impairment injection (no retrain) -> expect bit flips
+    DDR_MBOX[ch].config |= DDR_CFG_JITTER_HALF_TAPS(15) |
+        DDR_CFG_NOISE_4MV(30) |
+        DDR_CFG_ISI_3PCT(31);
+    *dram = pattern;
+    uint64_t impaired = *dram;
+    if (impaired == pattern) {
+        LOG_SYSCTRL_TEST_ERROR("%s: Expected post-training bit errors under closed eye on %s channel %d", __func__, get_mem_name(ch), ch);
+        return -1;
+    }
+
+    // 4. Clear impairments and retrain to restore clean channel
+    if (init_ddr(ch, mem_type, DDR_CFG_PROCESS_CORNER(DDR_PROCESS_CORNER_TT) | DDR_CFG_TEMP(25)) != 0) {
+        LOG_SYSCTRL_TEST_ERROR("%s: Expected clean retrain on %s channel %d", __func__, get_mem_name(ch), ch);
+        return -1;
+    }
+    *dram = pattern;
+    uint64_t dram_rd = *dram;
+    if (dram_rd != pattern) {
+        // clang-format off
+        LOG_SYSCTRL_TEST_ERROR("%s: Clean DRAM read mismatch on %s channel %d (wrote=0x%016llx read=0x%016llx) ",
+            __func__, get_mem_name(ch), ch, pattern, dram_rd);
+        // clang-format on
+        return -1;
+    }
+    LOG_SYSCTRL_TEST_INFO("DDR %s channel %d impairments test PASS", get_mem_name(ch), ch);
     return 0;
 }
 

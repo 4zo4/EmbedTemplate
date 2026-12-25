@@ -148,9 +148,11 @@ typedef enum {
 
 // Helper bitfield macros
 #define DDR_FIELD_MASK(msb, lsb) (((0xFFFFFFFFU >> (31U - ((msb) - (lsb))))) << (lsb))
+#define DDR_FIELD_CLEAR(msb, lsb, reg) ((uint32_t)(reg) & ~DDR_FIELD_MASK(msb, lsb))
 #define DDR_FIELD_GET(msb, lsb, reg) (((uint32_t)(reg) & DDR_FIELD_MASK(msb, lsb)) >> (lsb))
 #define DDR_FIELD_SET(msb, lsb, val) (((uint32_t)(val) << (lsb)) & DDR_FIELD_MASK(msb, lsb))
 #define DDR_FIELD_GET_SIGNED(msb, lsb, reg) ((int32_t)(DDR_FIELD_GET(msb, lsb, reg) ^ (1U << ((msb) - (lsb)))) - (int32_t)(1U << ((msb) - (lsb))))
+#define DDR_CLEAR_MASK(mask, reg) ((uint32_t)(reg) & ~(uint32_t)(mask))
 /*
  * DDR Mailbox Configuration Fields (DDR_CONFIG_REG @ +0x08)
  *   Bits [1:0]   : Process corner profile (1=TT, 2=FF, 3=SS)
@@ -168,12 +170,15 @@ typedef enum {
 #define DDR_CFG_TEMP_MSB (17U)
 #define DDR_CFG_TEMP_LSB (8U)
 
+#define DDR_CFG_PROCESS_CORNER_MASK DDR_FIELD_MASK(DDR_CFG_CORNER_MSB, DDR_CFG_CORNER_LSB)
 #define DDR_CFG_PROCESS_CORNER(corner) DDR_FIELD_SET(DDR_CFG_CORNER_MSB, DDR_CFG_CORNER_LSB, (corner))
 #define DDR_GET_PROCESS_CORNER(cfg) DDR_FIELD_GET(DDR_CFG_CORNER_MSB, DDR_CFG_CORNER_LSB, (cfg))
 
-#define DDR_CFG_MEM(mem_type) DDR_FIELD_SET(DDR_CFG_MEM_TYPE_MSB, DDR_CFG_MEM_TYPE_LSB, (mem_type))
+#define DDR_CFG_MEM_TYPE_MASK DDR_FIELD_MASK(DDR_CFG_MEM_TYPE_MSB, DDR_CFG_MEM_TYPE_LSB)
+#define DDR_CFG_MEM_TYPE(mem_type) DDR_FIELD_SET(DDR_CFG_MEM_TYPE_MSB, DDR_CFG_MEM_TYPE_LSB, (mem_type))
 #define DDR_GET_MEM_TYPE(cfg) DDR_FIELD_GET(DDR_CFG_MEM_TYPE_MSB, DDR_CFG_MEM_TYPE_LSB, (cfg))
 
+#define DDR_CFG_TEMP_MASK DDR_FIELD_MASK(DDR_CFG_TEMP_MSB, DDR_CFG_TEMP_LSB)
 #define DDR_CFG_TEMP(temp_c) DDR_FIELD_SET(DDR_CFG_TEMP_MSB, DDR_CFG_TEMP_LSB, (int32_t)(temp_c))
 #define DDR_GET_TEMP(cfg) DDR_FIELD_GET_SIGNED(DDR_CFG_TEMP_MSB, DDR_CFG_TEMP_LSB, (cfg))
 
@@ -190,6 +195,7 @@ typedef enum {
 #define DDR_CFG_ISI_MSB (31U)
 #define DDR_CFG_ISI_LSB (27U)
 
+#define DDR_CFG_IMPAIRMENT_MASK DDR_FIELD_MASK(DDR_CFG_ISI_MSB, DDR_CFG_ISI_LSB)
 #define DDR_CFG_JITTER_HALF_TAPS(x) DDR_FIELD_SET(DDR_CFG_JITTER_MSB, DDR_CFG_JITTER_LSB, (x))
 #define DDR_GET_JITTER_HALF_TAPS(c) DDR_FIELD_GET(DDR_CFG_JITTER_MSB, DDR_CFG_JITTER_LSB, (c))
 
@@ -214,7 +220,7 @@ typedef enum {
 #define DDR_MBOX_BASE (MMIO_USER_BASE + DDR_MBOX_OFFSET)
 #define DDR_SYSCTRL_BASE (MMIO_USER_BASE + DDR_SYSCTRL_OFFSET)
 
-int  init_ddr(int ch, uint8_t mem_type, uint32_t corner_profile, int16_t ambient_c);
+int  init_ddr(int ch, uint8_t mem_type, uint32_t config);
 void lpddr5_notify_pvt_update(int ch, int32_t temp_c, int32_t volt_droop_mv);
 
 #endif // !DDR_SIM_HOST

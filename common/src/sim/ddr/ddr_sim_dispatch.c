@@ -5,25 +5,25 @@
 #include "log.h"
 #include "log_marker.h"
 
-int ddr4_training(int ch, uint32_t corner_profile, int16_t ambient_c);
-int lpddr5_training(int ch, uint32_t corner_profile, int16_t ambient_c);
+int ddr4_training(int ch, uint32_t config);
+int lpddr5_training(int ch, uint32_t config);
 
-int init_ddr(int ch, uint8_t mem_type, uint32_t corner_profile, int16_t ambient_c)
+int init_ddr(int ch, uint8_t mem_type, uint32_t config)
 {
     int rc = 0;
 
     switch (mem_type) {
     case MEM_TYPE_DDR4:
-        rc = ddr4_training(ch, corner_profile, ambient_c);
+        rc = ddr4_training(ch, config);
         if (rc != 0) {
-            LOG_DDR_ERROR("DDR4 Control Test failed for corner profile=%u with rc=%d", corner_profile, rc);
+            LOG_DDR_ERROR("DDR4 training failed on channel %d for corner profile=%u with rc=%d", ch, DDR_GET_PROCESS_CORNER(config), rc);
             return rc;
         }
         break;
     case MEM_TYPE_LPDDR5:
-        rc = lpddr5_training(ch, corner_profile, ambient_c);
+        rc = lpddr5_training(ch, config);
         if (rc != 0) {
-            LOG_DDR_ERROR("LPDDR5 Control Test failed for corner profile=%u with rc=%d", corner_profile, rc);
+            LOG_DDR_ERROR("LPDDR5 training failed on channel %d for corner profile=%u with rc=%d", ch, DDR_GET_PROCESS_CORNER(config), rc);
             return rc;
         }
         break;

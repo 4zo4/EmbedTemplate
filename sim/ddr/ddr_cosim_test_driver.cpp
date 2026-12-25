@@ -31,13 +31,13 @@ static bool run_ddr4_corner_sweep(DdrMbox *mbox)
     for (int ch = 0; ch < DDR_NUM_DDR4_CHANNELS; ++ch) {
         for (int i = 0; i < num_profiles; ++i) {
             std::memset(&mbox[0], 0, sizeof(DdrMbox));
-            mbox[0].config = DDR_CFG_MEM(MEM_TYPE_DDR4) |
+            mbox[0].config = DDR_CFG_MEM_TYPE(MEM_TYPE_DDR4) |
                 DDR_CFG_PROCESS_CORNER(profile[i]) |
                 DDR_CFG_TEMP(25);
-            int rc = dispatch_to_ddr4(mbox, ch);
+            int rc = dispatch_to_ddr4(mbox, ch, EVT_DDR_START_TRAIN);
             std::printf("  DDR4 channel %d Corner %s: rc=%d status=0x%08x\n", ch, corner_name(profile[i], true), rc, mbox[ch].status);
             if (rc != 0 || (mbox[0].status & DDR_STATUS_TRAIN_ERR)) {
-                std::fprintf(stderr, "  [FAIL] DDR4 corner %s failed!\n", corner_name(profile[i], true));
+                std::fprintf(stderr, "  [FAIL] DDR4 channel %d corner %s failed!\n", ch, corner_name(profile[i], true));
                 return false;
             }
         }
@@ -53,18 +53,18 @@ static bool run_lpddr5_corner_sweep(DdrMbox *mbox)
         for (int i = 0; i < num_profiles; ++i) {
             auto &lp_mbox = *reinterpret_cast<DdrMboxLpddr5 *>(&mbox[ch]);
             std::memset(&lp_mbox, 0, sizeof(DdrMboxLpddr5));
-            lp_mbox.config = DDR_CFG_MEM(MEM_TYPE_LPDDR5) |
+            lp_mbox.config = DDR_CFG_MEM_TYPE(MEM_TYPE_LPDDR5) |
                 DDR_CFG_PROCESS_CORNER(profile[i]) |
                 DDR_CFG_TEMP(25);
             lp_mbox.stage_mask = DDR_STAGE_ALL;
             int rc = dispatch_to_lpddr5(mbox, ch, EVT_DDR_START_TRAIN);
             // clang-format off
-            std::printf("  LPDDR5 channel %d Corner %s: rc=%d status=0x%08x WR0=%ux%u WR1=%ux%u\n",
+            std::printf("  LPDDR5 channel %d corner %s: rc=%d status=0x%08x WR0=%ux%u WR1=%ux%u\n",
                 ch, corner_name(profile[i], true), rc, lp_mbox.status, lp_mbox.wr_eye_byte0.eye_width, lp_mbox.wr_eye_byte0.eye_height,
                 lp_mbox.wr_eye_byte1.eye_width, lp_mbox.wr_eye_byte1.eye_height);
             // clang-format on
             if (rc != 0 || (lp_mbox.status & DDR_STATUS_TRAIN_ERR)) {
-                std::fprintf(stderr, "  [FAIL] LPDDR5 corner %s training failed!\n", corner_name(profile[i], true));
+                std::fprintf(stderr, "  [FAIL] LPDDR5 channel %d corner %s training failed!\n", ch, corner_name(profile[i], true));
                 return false;
             }
 
@@ -77,7 +77,7 @@ static bool run_lpddr5_corner_sweep(DdrMbox *mbox)
             dispatch_to_lpddr5(mbox, ch, EVT_DDR_CTRL_UPDATE);
             std::printf("  LPDDR5 Corner %s Loopback Read: 0x%08x\n", corner_name(profile[i], true), lp_mbox.fifo_rd_data);
             if (lp_mbox.fifo_rd_data != 0x8001A55AU) {
-                std::fprintf(stderr, "  [FAIL] Expected 0x8001A55A, got 0x%08x\n", lp_mbox.fifo_rd_data);
+                std::fprintf(stderr, "  [FAIL]  LPDDR5 channel %d expected 0x8001A55A, got 0x%08x\n", ch, lp_mbox.fifo_rd_data);
                 return false;
             }
         }
@@ -112,12 +112,12 @@ static bool run_channel_impairment_tests(DdrMbox *mbox)
 {
     std::printf("\n[TEST 3] Channel Impairment Injection (Pre-Training & Post-Training AXI R/W)\n");
 
-    // --- Part A: Pre-Training Severe Impairment on LPDDR5 Ch2 (Expect TRAIN_ERR) ---
+    // --- Part A: Pre-Training Severe Impairment on LPDDR5 channels (Expect TRAIN_ERR) ---
     {
         for (int ch = DDR_NUM_DDR4_CHANNELS; ch < DDR_NUM_CHANNELS; ++ch) {
             auto &lp_mbox = *reinterpret_cast<DdrMboxLpddr5 *>(&mbox[ch]);
             std::memset(&lp_mbox, 0, sizeof(DdrMboxLpddr5));
-            lp_mbox.config = DDR_CFG_MEM(MEM_TYPE_LPDDR5) |
+            lp_mbox.config = DDR_CFG_MEM_TYPE(MEM_TYPE_LPDDR5) |
                 DDR_CFG_PROCESS_CORNER(DDR_CORNER_SS) |
                 DDR_CFG_TEMP(85) |
                 DDR_CFG_JITTER_HALF_TAPS(15) | // 7.5 taps jitter
@@ -128,7 +128,7 @@ static bool run_channel_impairment_tests(DdrMbox *mbox)
             int rc = dispatch_to_lpddr5(mbox, ch, EVT_DDR_START_TRAIN);
             std::printf("  [Part A] LPDDR5 channel %d Closed-Eye Train: rc=%d status=0x%08x\n", ch, rc, lp_mbox.status);
             if (rc == 0 || !(lp_mbox.status & DDR_STATUS_TRAIN_ERR)) {
-                std::fprintf(stderr, "  [FAIL] Expected DDR_STATUS_TRAIN_ERR under severe impairment!\n");
+                std::fprintf(stderr, "  [FAIL] LPDDR5 channel %d expected DDR_STATUS_TRAIN_ERR under severe impairment!\n", ch);
                 return false;
             }
         }
@@ -142,49 +142,56 @@ static bool run_channel_impairment_tests(DdrMbox *mbox)
         for (int ch = 0; ch < DDR_NUM_DDR4_CHANNELS; ++ch) {
             // 1. Clean train at TT with zero impairments
             std::memset(&mbox[ch], 0, sizeof(DdrMbox));
-            mbox[ch].config = DDR_CFG_MEM(MEM_TYPE_DDR4) |
+            mbox[ch].config = DDR_CFG_MEM_TYPE(MEM_TYPE_DDR4) |
                 DDR_CFG_PROCESS_CORNER(DDR_CORNER_TT) |
                 DDR_CFG_TEMP(25);
-            if (dispatch_to_ddr4(mbox, ch) != 0) {
-                std::fprintf(stderr, "  [FAIL] Clean DDR4 channel %d baseline training failed!\n", ch);
+            if (dispatch_to_ddr4(mbox, ch, EVT_DDR_START_TRAIN) != 0) {
+                std::fprintf(stderr, "  [FAIL]  DDR4 channel %d clean baseline training failed!\n", ch);
                 return false;
             }
 
             axiWriteLiteDram(ch, test_offset, pattern, 8);
             uint64_t clean_rd = axiReadLiteDram(ch, test_offset, 8);
-            std::printf("  [Part B] Clean channel %d AXI Read: wrote=0x%016llx read=0x%016llx\n", ch, (unsigned long long)pattern, (unsigned long long)clean_rd);
+            // clang-format off
+            std::printf("  [Part B] Clean channel %d AXI Read: wrote=0x%016llx read=0x%016llx\n",
+                ch, (unsigned long long)pattern, (unsigned long long)clean_rd);
+            // clang-format on
             if (clean_rd != pattern) {
-                std::fprintf(stderr, "  [FAIL] Clean channel %d AXI read mismatch!\n", ch);
+                std::fprintf(stderr, "  [FAIL] DDR4 channel %d clean AXI read mismatch!\n", ch);
                 return false;
             }
 
             // 2. Inject severe runtime jitter + voltage noise via mailbox config (no retrain)
-            uint32_t impaired_cfg = mbox[ch].config |
-                DDR_CFG_JITTER_HALF_TAPS(15) |
-                DDR_CFG_NOISE_4MV(30);
-            config_ddr4_impairments(impaired_cfg);
+            mbox[ch].config |= DDR_CFG_JITTER_HALF_TAPS(15) | DDR_CFG_NOISE_4MV(30);
+            dispatch_to_ddr4(mbox, ch, EVT_DDR_CFG_UPDATE);
 
             axiWriteLiteDram(ch, test_offset, pattern, 8);
             uint64_t impaired_rd = axiReadLiteDram(ch, test_offset, 8);
             uint64_t err_bits = pattern ^ impaired_rd;
-            std::printf("  [Part B] Impaired channel %d AXI Read: wrote=0x%016llx read=0x%016llx (flipped_bits=0x%016llx)\n", ch, (unsigned long long)pattern, (unsigned long long)impaired_rd, (unsigned long long)err_bits);
+            // clang-format off
+            std::printf("  [Part B] Impaired channel %d AXI Read: wrote=0x%016llx read=0x%016llx (flipped_bits=0x%016llx)\n",
+                ch, (unsigned long long)pattern, (unsigned long long)impaired_rd, (unsigned long long)err_bits);
+            // clang-format on
             if (err_bits == 0) {
-                std::fprintf(stderr, "  [FAIL] Expected bit errors under closed post-training eye!\n");
+                std::fprintf(stderr, "  [FAIL]  DDR4 channel %d expected bit errors under closed post-training eye!\n", ch);
                 return false;
             }
 
             // 3. Clear impairments, retrain, and verify clean AXI R/W recovery
             std::memset(&mbox[ch], 0, sizeof(DdrMbox));
-            mbox[ch].config = DDR_CFG_MEM(MEM_TYPE_DDR4) |
+            mbox[ch].config = DDR_CFG_MEM_TYPE(MEM_TYPE_DDR4) |
                 DDR_CFG_PROCESS_CORNER(DDR_CORNER_TT) |
                 DDR_CFG_TEMP(25);
-            dispatch_to_ddr4(mbox, ch);
+            dispatch_to_ddr4(mbox, ch, EVT_DDR_START_TRAIN);
 
             axiWriteLiteDram(ch, test_offset, pattern, 8);
             uint64_t recovered_rd = axiReadLiteDram(ch, test_offset, 8);
-            std::printf("  [Part B] Recovered channel %d AXI Read: wrote=0x%016llx read=0x%016llx\n", ch, (unsigned long long)pattern, (unsigned long long)recovered_rd);
+            // clang-format off
+            std::printf("  [Part B] Recovered channel %d AXI Read: wrote=0x%016llx read=0x%016llx\n",
+                ch, (unsigned long long)pattern, (unsigned long long)recovered_rd);
+            // clang-format on
             if (recovered_rd != pattern) {
-                std::fprintf(stderr, "  [FAIL] AXI read failed to recover after clearing impairments!\n");
+                std::fprintf(stderr, "  [FAIL]  DDR4 channel %d AXI read failed to recover after clearing impairments!\n", ch);
                 return false;
             }
         }
