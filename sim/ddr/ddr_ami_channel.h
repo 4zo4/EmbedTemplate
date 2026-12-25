@@ -32,6 +32,10 @@ struct AmiEqConfig {
     int8_t  volt_delta_mv = 0;
     int8_t  dcd_taps = 0;
     double  bit_time_ps = 156.25; // 6400 MT/s default
+
+    double jitter_rms_taps = 0.0; // Horizontal eye closure from RJ/SJ (in 1/64 UI taps)
+    double noise_mv = 0.0;        // Vertical eye closure from crosstalk/supply noise (mV)
+    double extra_isi_loss = 0.0;  // Extra post-cursor ISI tail multiplier (0.0 .. 1.0)
 };
 
 class DdrAmiChannel {
@@ -70,6 +74,10 @@ class DdrAmiChannel {
         return cached_eye_height_;
     }
 
+    // Applies deterministic/pseudo-random bit flips to a 64-bit DRAM R/W word
+    // when the trained (sample_tap, vref_code) falls near or outside the impaired eye.
+    uint64_t impair_ddr_data(uint64_t data, uint8_t vref_code, uint8_t sample_tap, uint64_t addr) const;
+
     // Exports the 128x64 (Vref x Tap) normalized eye margin matrix to a CSV file
     bool export_eye_csv(const std::string &csv_path) const;
 
@@ -103,5 +111,14 @@ class DdrAmiChannel {
     uint16_t                               cached_eye_width_ = 0;
     uint16_t                               cached_eye_height_ = 0;
 };
+
+#ifdef DDR_CONFIG_REG
+static inline void config_ddr_impairments(ddr_sim::AmiEqConfig *cfg, uint32_t config)
+{
+    cfg->jitter_rms_taps = static_cast<double>(DDR_GET_JITTER_HALF_TAPS(config)) * 0.5;
+    cfg->noise_mv = static_cast<double>(DDR_GET_NOISE_4MV(config)) * 4.0;
+    cfg->extra_isi_loss = static_cast<double>(DDR_GET_ISI_3PCT(config)) * 0.03;
+}
+#endif
 
 } // namespace ddr_sim

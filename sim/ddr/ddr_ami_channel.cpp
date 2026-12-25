@@ -144,11 +144,22 @@ void DdrAmiChannel::rebuild_eye_cache()
     char      *params_out = nullptr;
     char      *msg = nullptr;
 
+    // Apply extra post-cursor ISI tail
+    if (cfg_.extra_isi_loss > 0.0) {
+        for (size_t k = 10; k < imp.size(); ++k) {
+            double tail_factor = 1.0 + cfg_.extra_isi_loss * (static_cast<double>(k - 10) / 16.0);
+            imp[k] *= tail_factor;
+        }
+    }
+
     // 1. Run TX AMI_Init
     if (tx_.ami_init) {
         char tx_buf[256];
-        std::snprintf(tx_buf, sizeof(tx_buf), "(example_tx (tx_tap_units %d) (tx_tap_np1 %d) (tx_tap_nm1 %d) (tx_tap_nm2 %d))", cfg_.tx_tap_units, cfg_.tx_tap_np1, cfg_.tx_tap_nm1, cfg_.tx_tap_nm2);
+        // clang-format off
+        std::snprintf(tx_buf, sizeof(tx_buf), "(example_tx (tx_tap_units %d) (tx_tap_np1 %d) (tx_tap_nm1 %d) (tx_tap_nm2 %d))",
+            cfg_.tx_tap_units, cfg_.tx_tap_np1, cfg_.tx_tap_nm1, cfg_.tx_tap_nm2);
         tx_.ami_init(imp.data(), rows, 0, dt_sec, ui_sec, tx_buf, &params_out, &tx_.mem, &msg);
+        // clang-format on
     }
 
     // 2. Run RX AMI_Init (use dfe_mode 1 = Manual DFE with bounded taps so LMS never diverges)
@@ -156,11 +167,13 @@ void DdrAmiChannel::rebuild_eye_cache()
     // 2. Run RX AMI_Init (keep dfe_mode 0 in example_rx.so; DFE lift is applied in Step 4)
     if (rx_.ami_init) {
         char rx_buf[512];
+        // clang-format off
         std::snprintf(rx_buf, sizeof(rx_buf), "(example_rx (ctle_mode %d) (ctle_freq %.3f) (ctle_mag %.3f) "
                                               "(ctle_bandwidth %.3f) (ctle_dcgain %.3f) "
                                               "(dfe_mode 0) (dfe_ntaps %d) (dfe_tap1 0.0) (dfe_tap2 0.0) (dfe_gain %.3f))",
-                      cfg_.ctle_mode, cfg_.ctle_freq_hz, cfg_.ctle_mag_db, cfg_.ctle_bw_hz, cfg_.ctle_dcgain_db, cfg_.dfe_ntaps, cfg_.dfe_gain);
+            cfg_.ctle_mode, cfg_.ctle_freq_hz, cfg_.ctle_mag_db, cfg_.ctle_bw_hz, cfg_.ctle_dcgain_db, cfg_.dfe_ntaps, cfg_.dfe_gain);
         rx_.ami_init(imp.data(), rows, 0, dt_sec, ui_sec, rx_buf, &params_out, &rx_.mem, &msg);
+        // clang-format on
     }
 
     // 3. Synthesize a 64-bit PRBS-7 waveform convolved with the equalized impulse
@@ -263,21 +276,27 @@ void DdrAmiChannel::rebuild_eye_cache()
     uint16_t best_w = 0;
     uint16_t best_h = 0;
 
+    int    j_taps = std::clamp(static_cast<int>(std::round(cfg_.jitter_rms_taps)), 0, 16);
+    double noise_norm = std::max(0.0, cfg_.noise_mv / 500.0);
+
     for (int vref = 0; vref < 128; ++vref) {
         double   v_norm = (static_cast<double>(vref) - (64.0 + vref_shift)) / 48.0;
         uint16_t run_w = 0, max_w = 0;
 
         for (int tap = 0; tap < 64; ++tap) {
-            int    rel_tap = (tap - 32) + eye_center_tap - dcd_shift;
-            int    wrapped_tap = ((rel_tap % 64) + 64) % 64;
-            size_t s = static_cast<size_t>(wrapped_tap / 2);
+            float worst_margin = 10.0f;
+            for (int dt = -j_taps; dt <= j_taps; ++dt) {
+                int    t_idx = std::clamp(tap + dt, 0, 63);
+                int    rel_tap = (t_idx - 32) + eye_center_tap - dcd_shift;
+                int    wrapped_tap = ((rel_tap % 64) + 64) % 64;
+                size_t s = static_cast<size_t>(wrapped_tap / 2);
 
-            double margin_hi = min_high[s] - v_norm;
-            double margin_lo = v_norm - max_low[s];
-            float  margin = static_cast<float>(std::min(margin_hi, margin_lo));
-            eye_margin_[vref][tap] = margin;
-
-            if (margin > 0.02f) {
+                double margin_hi = min_high[s] - v_norm - noise_norm;
+                double margin_lo = v_norm - max_low[s] - noise_norm;
+                worst_margin = std::min(worst_margin, static_cast<float>(std::min(margin_hi, margin_lo)));
+            }
+            eye_margin_[vref][tap] = worst_margin;
+            if (worst_margin > 0.02f) {
                 ++run_w;
                 max_w = std::max(max_w, run_w);
             } else {
@@ -338,6 +357,34 @@ bool DdrAmiChannel::check_bit_pass(uint8_t vref_code_64, int32_t sample_tap, int
     return eye_margin_[norm_vref][norm_tap] > 0.02f;
 }
 
+uint64_t DdrAmiChannel::impair_ddr_data(uint64_t data, uint8_t vref_code, uint8_t sample_tap, uint64_t addr) const
+{
+    if (!active_)
+        return data;
+    uint8_t v = std::min<uint8_t>(vref_code, 127);
+    uint8_t t = std::min<uint8_t>(sample_tap, 63);
+    float   margin = eye_margin_[v][t];
+
+    // Eye cleanly open -> zero bit errors
+    if (margin > 0.02f)
+        return data;
+
+    // Eye closed at locked (tap, vref) -> flip bits deterministically based on margin deficit
+    // Apply Knuth's multiplicative hash to the memory address (addr), Vref code (v), and PI tap (t)
+    uint64_t x = addr ^ (static_cast<uint64_t>(v) << 8) ^ static_cast<uint64_t>(t);
+    x += 0x9E3779B97F4A7C15ULL;
+    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
+    uint64_t hash = x ^ (x >> 31);
+    if (margin <= -0.10f) {
+        // Severe eye closure -> multi-byte burst corruption
+        return data ^ hash;
+    }
+    // Marginal eye closure (-0.10 .. +0.02) -> single/double-bit soft error
+    uint64_t err_mask = (1ULL << (hash & 63U)) | (1ULL << ((hash >> 8) & 63U));
+    return data ^ err_mask;
+}
+
 bool DdrAmiChannel::export_eye_csv(const std::string &csv_path) const
 {
     std::FILE *f = std::fopen(csv_path.c_str(), "w");
@@ -365,8 +412,11 @@ void DdrAmiChannel::dump_eye_ascii(std::FILE *out, const char *label) const
 {
     if (!out)
         return;
-    std::fprintf(out, "\n=== %s (width=%u/64 taps, height=%u/128 Vref) ===\n", label ? label : "IBIS-AMI Eye", cached_eye_width_, cached_eye_height_);
+    // clang-format off
+    std::fprintf(out, "\n=== %s (width=%u/64 taps, height=%u/128 Vref) ===\n",
+        label ? label : "IBIS-AMI Eye", cached_eye_width_, cached_eye_height_);
     std::fprintf(out, "Vref |0               16              32              48            63|\n");
+    // clang-format on
 
     // Downsample Vref by 4 (32 rows) so the eye diagram fits cleanly in a terminal
     for (int vref = 116; vref >= 12; vref -= 4) {
