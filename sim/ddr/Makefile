@@ -8,22 +8,22 @@ SIM_DIR := $(abspath $(DDRSIM_DIR)/..)
 COMMON_SIM_DIR := $(SIM_DIR)/common
 DDRSIM_HDL_DIR := $(DDRSIM_DIR)/hdl
 
-TARGET = dram_sim
-PHY_TARGET = lpddr5_phy
+TARGET = ddr_sim
+LPDDR5_PHY_TARGET = lpddr5_phy
 BUILD_DIR = $(PROJECT_ROOT)/build/$(TARGET)/build
 PHY_BUILD_DIR := $(PROJECT_ROOT)/build/$(TARGET)/phy_build
 
 VERILATOR = verilator
 NUM_THREADS = 1
 TOP_MODULE = $(TARGET)
-PHY_TOP_MODULE = $(PHY_TARGET)
+LPDDR5_PHY_TOP_MODULE = $(LPDDR5_PHY_TARGET)
 ENABLE_TEST ?= $(if $(filter test,$(MAKECMDGOALS)),1,0)
 ENABLE_TRACE ?= $(if $(filter trace,$(MAKECMDGOALS)),1,0)
 ENABLE_DEBUG ?= $(if $(filter debug,$(MAKECMDGOALS)),1,0)
 
 WAVEFORM_NAME ?= $(TARGET)
 TRACE_DDR4_CH ?= 0
-PHY_WAVEFORM_NAME ?= $(PHY_TARGET)
+PHY_WAVEFORM_NAME ?= $(LPDDR5_PHY_TARGET)
 TRACE_LPDDR5_CH ?= 0
 
 LITEDRAM_GEN ?= litedram_gen
@@ -36,9 +36,13 @@ IBISAMI_DIR ?= $(PROJECT_ROOT)/third_party/lib/ibisami
 IMPULSE_GEN := $(DDRSIM_DIR)/gen_ddr_impulse.py
 IMPULSE_CSVS := $(DDRSIM_DIR)/ddr4_channel_impulse.csv $(DDRSIM_DIR)/lpddr5_channel_impulse.csv
 
+LPDDR5_EYE_CSV := $(LOG_DIR)/lpddr5_eye_heatmap.csv
+LPDDR5_EYE_PNG := $(LOG_DIR)/lpddr5_eye_heatmap.png
+PLOT_EYE_GEN := $(DDRSIM_DIR)/plot_eye_heatmap.py
+
 # --- HDL Sources ---
 # Custom LPDDR5 PHY HDL sources
-PHY_HDL_SOURCES = \
+LPDDR5_PHY_HDL_SOURCES = \
 	$(DDRSIM_HDL_DIR)/lpddr5_dram_model.sv \
 	$(DDRSIM_HDL_DIR)/lpddr5_mr_file.sv \
 	$(DDRSIM_HDL_DIR)/lpddr5_mr_pkg.sv \
@@ -54,6 +58,7 @@ CPP_SOURCES = \
 	$(DDRSIM_DIR)/lpddr5_phy_training_if.cpp \
 	$(COMMON_SIM_DIR)/log_infra.cpp \
 	$(COMMON_SRC_DIR)/lib/libc/posix_time.c \
+	$(COMMON_SRC_DIR)/sim/ddr/ddr_sim_config.c \
 	$(COMMON_SRC_DIR)/diagnostic/logging/log_str.c
 
 TEST_CPP_SOURCES = \
@@ -105,7 +110,7 @@ VFLAGS := $(strip -I$(LITEDRAM_GEN_DIR)/gateware $(VFLAGS))
 PHY_VFLAGS := $(strip -I$(DDRSIM_HDL_DIR) $(VFLAGS))
 
 TARGET_PATH := $(BUILD_DIR)/$(TARGET)
-PHY_LIB := $(PHY_BUILD_DIR)/V$(PHY_TARGET)__ALL.a
+PHY_LIB := $(PHY_BUILD_DIR)/V$(LPDDR5_PHY_TARGET)__ALL.a
 BUILD_FLAGS_FILE := $(BUILD_DIR)/.build_flags
 CUR_BUILD_FLAGS := TRACE=$(ENABLE_TRACE) TEST=$(ENABLE_TEST) DEBUG=$(ENABLE_DEBUG) \
                    WAVE=$(WAVEFORM_NAME) PHY_WAVE=$(PHY_WAVEFORM_NAME) \
@@ -126,6 +131,9 @@ gen: $(LITEDRAM_HDL)
 debug trace: $(TARGET_PATH)
 	@:
 
+$(LPDDR5_EYE_CSV):
+	@$(MAKE) test
+
 test: $(TARGET_PATH)
 	@echo "Running DDR Simulation Test..."
 	@$(TARGET_PATH) -w 2>&1 | tee $(LOG_DIR)/ddr_sim_test.log
@@ -139,10 +147,10 @@ $(LITEDRAM_HDL): $(LITEDRAM_YAML)
 		--csr-csv $(LITEDRAM_GEN_DIR)/csr.csv
 	@sed -i -E 's/(por_count\s*<=\s*[0-9]+'\''d)6553[56]/\164/g; s/(por_count\s*<=\s*[0-9]+'\''h)[fF]{4}/\140/g' $(LITEDRAM_HDL)
 
-$(PHY_LIB): $(PHY_HDL_SOURCES)
+$(PHY_LIB): $(LPDDR5_PHY_HDL_SOURCES)
 	$(VERILATOR) -cc -j 24 \
-		--top-module $(PHY_TOP_MODULE) \
-		$(PHY_HDL_SOURCES) \
+		--top-module $(LPDDR5_PHY_TOP_MODULE) \
+		$(LPDDR5_PHY_HDL_SOURCES) \
 		--threads $(NUM_THREADS) \
 		--Mdir $(PHY_BUILD_DIR) \
 		$(PHY_VFLAGS) \
@@ -168,6 +176,9 @@ endif
 		--build 2>&1 | tr -s ' '
 	@echo "$(CUR_BUILD_FLAGS)" > $(BUILD_FLAGS_FILE)
 
+plot: $(LPDDR5_EYE_CSV)
+	$(PLOT_EYE_GEN) -i $(LPDDR5_EYE_CSV) -o $(LPDDR5_EYE_PNG)
+
 wave:
 	gtkwave $(WAVEFORM_NAME).vcd &
 
@@ -181,4 +192,4 @@ clean: clean_obj
 	@echo "Cleaning impulse csv..."
 	@rm -f $(IMPULSE_CSVS)
 
-.PHONY: all gen trace clean clean_obj wave debug
+.PHONY: all gen trace clean clean_obj wave debug plot

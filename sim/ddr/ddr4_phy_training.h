@@ -31,9 +31,9 @@ typedef struct {
 
 /**
  * @brief Initialize PHY training state and simulated PVT/skew channel profile.
- * @param corner Simulated silicon process corner (TT, FF, or SS).
+ * @param config DDR4 mbox config.
  */
-void init_ddr4_phy_training(ddr_process_corner_t corner);
+void init_ddr4_phy_training(uint32_t config);
 
 void close_ddr4_phy();
 

@@ -15,10 +15,10 @@
 #include <iostream>
 #include <filesystem>
 
-#include "verilated.h"           // Core Verilator definitions
-#include "verilated_vcd_c.h"     // For .vcd waveform generation
-#include "Vdram_sim.h"           // Top-level class for sim_top.sv
-#include "Vdram_sim___024root.h" // Access to root scope (required for public signals)
+#include "verilated.h"          // Core Verilator definitions
+#include "verilated_vcd_c.h"    // For .vcd waveform generation
+#include "Vddr_sim.h"           // Top-level class for sim_top.sv
+#include "Vddr_sim___024root.h" // Access to root scope (required for public signals)
 
 #include "system.h" // From LiteDRAM for cdelay()
 

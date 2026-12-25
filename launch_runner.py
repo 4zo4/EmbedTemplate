@@ -156,7 +156,7 @@ def compile_ddr_sim(debug: bool, trace: bool) -> Path | None:
     root = Path(__file__).resolve().parent
     make_cmd = ["make"] + (["debug"] if debug else []) + (["trace"] if trace else [])
     subprocess.run(make_cmd, cwd=root / "sim" / "ddr", check=True)
-    return root / "build" / "dram_sim" / "build" / "dram_sim"
+    return root / "build" / "ddr_sim" / "build" / "ddr_sim"
 
 def start_pcie_cosim_bridge(ctx: SessionContext, blog_file_path):
     """Start PCIe Co-Simulation Bridge."""
@@ -340,7 +340,7 @@ def start_ddrsim(ctx: SessionContext) -> tuple[subprocess.Popen | None, Path | N
     log_dir = Path(paths["log_dir"])
 
     ddrsim_dir = project_root / "sim" / "ddr"
-    ddrsim_image = project_root / "build" / "dram_sim" / "build" / "dram_sim"
+    ddrsim_image = project_root / "build" / "ddr_sim" / "build" / "ddr_sim"
 
     if not (ddrsim_dir / "Makefile").exists():
         print(f"\033[91m[Monitor] Error: DDR Sim Makefile not found at {ddrsim_dir}\033[0m")
@@ -379,7 +379,7 @@ def start_ddrsim(ctx: SessionContext) -> tuple[subprocess.Popen | None, Path | N
         "-e", "bash", "-c", start_cmd
     ]
     ddrsim_proc = subprocess.Popen(ddrsim_cmd, cwd=log_dir, env=os.environ.copy())
-    time.sleep(0.5)  # Give xterm/dram_sim time to launch and enter socket wait
+    time.sleep(0.5)  # Give xterm/ddr_sim time to launch and enter socket wait
 
     return ddrsim_proc, ddrsim_image
 

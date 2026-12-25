@@ -8,8 +8,8 @@
 #include "Vlpddr5_phy___024root.h" // Access to root scope (required for public signals)
 
 #define DDR_SIM_HOST
-#include "ddr_ami_channel.h"
 #include "ddr_sim.h"
+#include "ddr_ami_channel.h"
 #include "ddr_sim_lpddr5.h"
 #include "ddr_phy_training_if.h"
 #include "log.h"
@@ -162,7 +162,7 @@ void init_lpddr5_top()
             VerilatedVcdC *tfp = new VerilatedVcdC;
             ddr5[ch].tfp = tfp;
             top->trace(tfp, 99);
-            std::string vcd_name = std::string(STR(PHY_WAVEFORM_NAME)) + "_ch" + std::to_string(ch);
+            std::string vcd_name = std::string(STR(PHY_WAVEFORM_NAME)) + "_ch" + std::to_string(ch + DDR_NUM_DDR4_CHANNELS);
             std::string vcd_path = get_vcd_path(vcd_name.c_str());
             setup_log_file(vcd_path.c_str());
             tfp->open(vcd_path.c_str());
@@ -236,6 +236,29 @@ static void lpddr5_update_ami(Lpddr5ChAmi_t *ami, Vlpddr5_phy *top)
         ami->cfg.dcd_taps = static_cast<int8_t>(top->injected_dcd);
         ami->top->configure(ami->cfg);
     }
+}
+
+uint64_t impair_lpddr5_channel(int ch, uint64_t addr, uint64_t data)
+{
+    Lpddr5ChAmi_t *ami = ddr5[ch].ami;
+    Vlpddr5_phy   *top = ddr5[ch].top;
+
+    if (!ami || !ami->top || !ami->top->is_active() || !top)
+        return data;
+
+    uint8_t vref = ami->state.mr14_vref_dq_l;
+    uint8_t tap = static_cast<uint8_t>(top->phy_dq_tx_tap & 0x3FU);
+    return ami->top->impair_ddr_data(data, vref, tap, addr);
+}
+
+uint64_t impair_ddr_channel(int ch, uint32_t addr, uint64_t data)
+{
+    if (ch < 0 || ch >= DDR_NUM_CHANNELS)
+        return data;
+    if (ch < DDR_NUM_DDR4_CHANNELS)
+        return impair_ddr4_channel(addr, data);
+    else
+        return impair_lpddr5_channel(get_sim_ch(ch), addr, data);
 }
 
 int lpddr5_post_training(DdrMboxLpddr5 &mbox, int ch, uint32_t event_notify)
@@ -339,8 +362,8 @@ int lpddr5_training(DdrMboxLpddr5 &mbox, int ch, uint32_t event_notify)
 
     uint32_t mask = (mbox.stage_mask != 0U) ? mbox.stage_mask : DDR_STAGE_ALL;
     // clang-format off
-    LOG_DDR_INFO("Running LPDDR5 6-stage PHY training (channel %d corner=0x%02x, temp=%d°C, mask=0x%02x)...",
-                ddr5[ch].ch, corner, temp_c, mask);
+    LOG_DDR_INFO("Running LPDDR5 6-stage PHY training (channel %d corner %s, temp=%d°C, mask=0x%02x)...",
+                ddr5[ch].ch, corner_name(corner, true), temp_c, mask);
     // clang-format on
 
     lpddr5_update_ami(ami, top);
@@ -388,6 +411,21 @@ int lpddr5_training(DdrMboxLpddr5 &mbox, int ch, uint32_t event_notify)
         if (top->rdqs_gate_locked)
             status |= DDR_STATUS_RDQS_GATE_LOCKED;
         mbox.status = status;
+
+        if (ddr5[ch].ami && ddr5[ch].ami->top && ddr5[ch].ami->top->is_active()) {
+            uint8_t corner = DDR_GET_PROCESS_CORNER(mbox.config);
+            // clang-format off
+            const char* corner_str = corner_name(corner, false);
+            std::string csv_path = std::string(STR(LOG_DIR)) + "/lpddr5_ch" +
+                                   std::to_string(ddr5[ch].ch) + "_" + corner_str + "_eye_heatmap.csv";
+            // clang-format on
+            ddr5[ch].ami->top->export_eye_csv(csv_path);
+
+            if (ch == DDR_NUM_DDR4_CHANNELS && corner == DDR_PROCESS_CORNER_TT) {
+                std::string title = "LPDDR5-6400 Ch" + std::to_string(ddr5[ch].ch) + " TT Write Eye (DFE Active)";
+                ddr5[ch].ami->top->dump_eye_ascii(stdout, title.c_str());
+            }
+        }
 
         // clang-format off
         LOG_DDR_INFO("LPDDR5 channel %d training PASS: CA=%ux%u RD=%ux%u WR0=%ux%u WR1=%ux%u WCK=%u",
@@ -611,10 +649,22 @@ ddr_sim::PhyPinOps init_lpddr5_PinOps(Lpddr5ChSim_t *ch)
 
 } // namespace
 
+void config_lpddr5_impairments(int ch, uint32_t config)
+{
+    int            chl = get_sim_ch(ch);
+    Lpddr5ChAmi_t *ami = ddr5[chl].ami;
+    ddr_sim::config_ddr_impairments(&ami->cfg, config);
+    ami->top->configure(ami->cfg);
+}
+
 int dispatch_to_lpddr5(DdrMbox *mbox, int ch, uint32_t event_notify)
 {
+    int            chl = get_sim_ch(ch);
+    Lpddr5ChAmi_t *ami = ddr5[chl].ami;
+    ddr_sim::config_ddr_impairments(&ami->cfg, mbox[ch].config);
+    ami->top->configure(ami->cfg);
     auto &lpddr5_mbox = *reinterpret_cast<DdrMboxLpddr5 *>(&mbox[ch]);
-    return lpddr5_ops(lpddr5_mbox, get_sim_ch(ch), event_notify);
+    return lpddr5_ops(lpddr5_mbox, chl, event_notify);
 }
 
 int dispatch_to_lpddr5_mode_register(int ch, uint32_t mr_addr, uint32_t *val, bool is_write)

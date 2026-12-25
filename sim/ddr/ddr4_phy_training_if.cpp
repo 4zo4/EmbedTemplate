@@ -3,13 +3,13 @@
 #include <cstdlib>
 #include <iostream>
 
-#include "verilated.h"           // Core Verilator definitions
-#include "verilated_vcd_c.h"     // For .vcd waveform generation
-#include "Vdram_sim.h"           // Top-level class for sim_top.sv
-#include "Vdram_sim___024root.h" // Access to root scope (required for public signals)
+#include "verilated.h"          // Core Verilator definitions
+#include "verilated_vcd_c.h"    // For .vcd waveform generation
+#include "Vddr_sim.h"           // Top-level class for sim_top.sv
+#include "Vddr_sim___024root.h" // Access to root scope (required for public signals)
 
 #define DDR_SIM_HOST
-#include "ddr_ami_channel.h"
+// #include "ddr_ami_channel.h"
 #include "ddr_sim.h"
 #include "ddr_sim_ddr4.h"
 #include "ddr4_phy_training.h"
@@ -32,7 +32,7 @@ extern "C" {
 
 typedef struct Ddr4ChSim {
     int            ch; // system channel id
-    Vdram_sim     *top;
+    Vddr_sim      *top;
     VerilatedVcdC *tfp;
     vluint64_t     sim_time;
 } Ddr4ChSim_t;
@@ -54,7 +54,7 @@ static inline void topEval(int ch)
 
 static inline void stepChannelCycles(int ch, uint32_t cycles)
 {
-    Vdram_sim *t = ddr4[ch].top;
+    Vddr_sim *t = ddr4[ch].top;
     for (uint32_t c = 0; c < cycles; c++) {
         t->clk = 0;
         topEval(ch);
@@ -75,6 +75,12 @@ static void simStepCycles(uint32_t cycles)
             topEval(ch);
         }
     }
+}
+
+static inline uint64_t impair_axi_data(int ch, uint32_t offset, uint64_t data, uint64_t mask)
+{
+    uint64_t impaired = impair_ddr_channel(ch, offset, data);
+    return impaired & mask;
 }
 
 void init_axi(int ch)
@@ -110,7 +116,7 @@ void init_ddr4_top(const volatile sig_atomic_t &terminated)
 {
     sim_step[0] = simStepCycles;
     for (int ch = 0; ch < DDR_NUM_CHANNELS; ch++) {
-        Vdram_sim *top = new Vdram_sim;
+        Vddr_sim *top = new Vddr_sim;
         ddr4[ch].top = top;
 #if (DDR_NUM_DDR4_CHANNELS > 0) && defined(ENABLE_TRACE) && (ENABLE_TRACE == 1)
         if (ch == TRACE_DDR4_CH) {
@@ -167,7 +173,7 @@ void close_ddr4_top()
 // LiteDRAM CSR & Delay Hooks (Required by generated/csr.h & sdram_phy.h)
 extern "C" uint32_t csr_read_simple(unsigned long addr)
 {
-    Vdram_sim *top = ddr4[active_ddr4_ch].top;
+    Vddr_sim *top = ddr4[active_ddr4_ch].top;
     top->wb_ctrl_adr = static_cast<uint32_t>(addr >> 2);
     top->wb_ctrl_sel = 0xF;
     top->wb_ctrl_cti = 0;
@@ -190,7 +196,7 @@ extern "C" uint32_t csr_read_simple(unsigned long addr)
 
 extern "C" void csr_write_simple(uint32_t val, unsigned long addr)
 {
-    Vdram_sim *top = ddr4[active_ddr4_ch].top;
+    Vddr_sim *top = ddr4[active_ddr4_ch].top;
     top->wb_ctrl_adr = static_cast<uint32_t>(addr >> 2);
     top->wb_ctrl_dat_w = val;
     top->wb_ctrl_sel = 0xF;
@@ -220,11 +226,13 @@ extern "C" void cdelay(int cycles)
 // LiteDRAM 64-bit AXI4 User Port Read/Write
 void axiWriteLiteDram(int ch, uint32_t offset, uint64_t val, uint32_t size)
 {
-    Vdram_sim *top = ddr4[ch].top;
+    Vddr_sim *top = ddr4[ch].top;
 
     uint32_t lane = offset & 0x7U;
     uint64_t mask = (size >= 8) ? ~0ULL : ((1ULL << (size * 8)) - 1ULL);
     uint8_t  strb = ((size >= 8) ? 0xFFU : ((1U << size) - 1U)) << lane;
+
+    uint64_t data = impair_axi_data(ch, offset ^ 0x5A5A5A5AU, val & mask, mask);
 
     // Drive AW, W, and BREADY while clk is LOW
     top->clk = 0;
@@ -235,7 +243,7 @@ void axiWriteLiteDram(int ch, uint32_t offset, uint64_t val, uint32_t size)
     top->user_port_axi_0_awburst = 1; /* INCR */
     top->user_port_axi_0_awvalid = 1;
 
-    top->user_port_axi_0_wdata = (val & mask) << (lane * 8);
+    top->user_port_axi_0_wdata = data << (lane * 8);
     top->user_port_axi_0_wstrb = strb;
     top->user_port_axi_0_wlast = 1;
     top->user_port_axi_0_wvalid = 1;
@@ -294,7 +302,7 @@ void axiWriteLiteDram(int ch, uint32_t offset, uint64_t val, uint32_t size)
 
 uint64_t axiReadLiteDram(int ch, uint32_t offset, uint32_t size)
 {
-    Vdram_sim *top = ddr4[ch].top;
+    Vddr_sim *top = ddr4[ch].top;
 
     uint32_t lane = offset & 0x7U;
     uint64_t mask = (size >= 8) ? ~0ULL : ((1ULL << (size * 8)) - 1ULL);
@@ -344,17 +352,20 @@ uint64_t axiReadLiteDram(int ch, uint32_t offset, uint32_t size)
                   << " ar_done=" << ar_done << " rvalid=" << (int)top->user_port_axi_0_rvalid
                   << std::dec << std::endl;
     }
-    return rdata;
+    return impair_axi_data(ch, offset, rdata, mask);
 }
 
-int ddr4_training(DdrMboxDdr4 &mbox, Vdram_sim *top)
+int ddr4_training(DdrMboxDdr4 &mbox, Vddr_sim *top)
 {
     uint8_t corner = DDR_GET_PROCESS_CORNER(mbox.config);
     int16_t temp_c = DDR_GET_TEMP(mbox.config);
 
-    LOG_DDR_INFO("Running DDR4 3-stage PHY training (channel %d corner=0x%02x, temp=%d°C)...", active_ddr4_ch, corner, temp_c);
+    // clang-format off
+    LOG_DDR_INFO("Running DDR4 3-stage PHY training (channel %d corner %s, temp=%d°C)...",
+        active_ddr4_ch, corner_name(corner, true), temp_c);
+    // clang-format on
     LOG_DDR_INFO("Starting DDR4 PHY Stage 1 analog training (MDL/ZQ/PBD/2D Eye)...");
-    init_ddr4_phy_training(static_cast<ddr_process_corner_t>(corner));
+    init_ddr4_phy_training(mbox.config);
     ddr_phy_telemetry_t telem{};
     int32_t             train_rc = start_ddr4_phy_training(&telem);
     LOG_DDR_INFO("DDR4 PHY Stage 1 Training Done (rc=%d)", train_rc);

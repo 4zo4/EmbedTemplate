@@ -3,8 +3,8 @@
 #include <cstring>
 
 #define DDR_SIM_HOST
-#include "ddr_ami_channel.h"
 #include "ddr_sim.h"
+#include "ddr_ami_channel.h"
 #include "ddr4_phy_training.h"
 #include "log.h"
 #include "log_marker.h"
@@ -27,11 +27,19 @@ static struct {
     uint8_t              true_eye_center_vref;
     uint8_t              half_eye_width_taps;
     uint8_t              half_eye_height_vref;
+    uint8_t              locked_vref;
+    uint32_t             locked_dqs_tap;
     uint32_t             last_vt_mdl_taps;
     Ddr4ChAmi_t         *ami;
 } ddr_phy_env;
 
-static void init_ami()
+void config_ddr4_impairments(uint32_t config)
+{
+    ddr_sim::config_ddr_impairments(&ddr_phy_env.ami->cfg, config);
+    ddr_phy_env.ami->top->configure(ddr_phy_env.ami->cfg);
+}
+
+static void init_ami(uint32_t config)
 {
     if (!ddr_phy_env.ami)
         ddr_phy_env.ami = new Ddr4ChAmi_t{};
@@ -56,18 +64,17 @@ static void init_ami()
                                          (ddr_phy_env.corner == DDR_CORNER_SS) ? -10 :
                                                                                  0;
     // clang-format on
-    if (ddr_phy_env.ami->top)
-        ddr_phy_env.ami->top->configure(ddr_phy_env.ami->cfg);
+    config_ddr4_impairments(config);
 }
 
-void init_ddr4_phy_training(ddr_process_corner_t corner)
+void init_ddr4_phy_training(uint32_t config)
 {
     std::memset(&ddr_phy_env, 0, sizeof(ddr_phy_env));
-    ddr_phy_env.corner = corner;
-    init_ami();
+    ddr_phy_env.corner = static_cast<ddr_process_corner_t>(DDR_GET_PROCESS_CORNER(config));
+    init_ami(config);
 
     // Configure simulated silicon characteristics based on Process Corner
-    switch (corner) {
+    switch (ddr_phy_env.corner) {
     case DDR_CORNER_FF:
         ddr_phy_env.true_mdl_360_taps = 64; /* Fast gates = fewer taps per T_CLK */
         ddr_phy_env.true_zq_pu = 28;        /* Stronger PMOS = fewer legs for 240R */
@@ -107,6 +114,26 @@ void close_ddr4_phy()
         delete ddr_phy_env.ami;
         ddr_phy_env.ami = nullptr;
     }
+}
+
+uint64_t impair_ddr4_channel(uint64_t addr, uint64_t data)
+{
+    if (!ddr_phy_env.ami || !ddr_phy_env.ami->top || !ddr_phy_env.ami->top->is_active())
+        return data;
+    if (ddr_phy_env.true_mdl_360_taps == 0)
+        return data;
+
+    // Convert DDR4 sample tap (centered at 90 deg) and Vref (0..63) into 64x128 AMI space
+    int32_t ideal_90deg = static_cast<int32_t>((ddr_phy_env.true_mdl_360_taps + 2U) / 4U);
+    int32_t half_ui_taps = static_cast<int32_t>(ddr_phy_env.true_mdl_360_taps / 4U);
+    if (half_ui_taps <= 0)
+        half_ui_taps = 1;
+
+    int32_t norm_tap = 32 + ((static_cast<int32_t>(ddr_phy_env.locked_dqs_tap) - ideal_90deg) * 32) / half_ui_taps;
+    uint8_t clamped_tap = static_cast<uint8_t>(norm_tap < 0 ? 0 : (norm_tap > 63 ? 63 : norm_tap));
+    uint8_t clamped_vref = static_cast<uint8_t>(ddr_phy_env.locked_vref > 63 ? 127 : ddr_phy_env.locked_vref * 2U);
+
+    return ddr_phy_env.ami->top->impair_ddr_data(data, clamped_vref, clamped_tap, addr);
 }
 
 // Evaluate whether a single DQ bit passes at (vref, dqs_tap, pbd_offset)
@@ -183,9 +210,9 @@ int32_t start_ddr4_phy_training(ddr_phy_telemetry_t *out_telem)
         }
         if (left == 255) {
             // clang-format off
-            LOG_DDR_ERROR("DDR4 Stage 4 PBD fail on bit=%u: corner=%d mdl=%u dqs_90=%u skew=%d vref=%u ami_active=%d",
-                b, ddr_phy_env.corner, detected_mdl, dqs_90deg, ddr_phy_env.pcb_dq_skew_taps[b], ddr_phy_env.true_eye_center_vref,
-                (ddr_phy_env.ami && ddr_phy_env.ami->top) ? ddr_phy_env.ami->top->is_active() : 0);
+            LOG_DDR_ERROR("DDR4 Stage 4 PBD fail on bit=%u: corner %s mdl=%u dqs_90=%u skew=%d vref=%u ami_active=%d",
+                b, corner_name(ddr_phy_env.corner, true), detected_mdl, dqs_90deg, ddr_phy_env.pcb_dq_skew_taps[b],
+                ddr_phy_env.true_eye_center_vref, (ddr_phy_env.ami && ddr_phy_env.ami->top) ? ddr_phy_env.ami->top->is_active() : 0);
             // clang-format on
             return -3;
         }
@@ -260,6 +287,16 @@ int32_t start_ddr4_phy_training(ddr_phy_telemetry_t *out_telem)
     out_telem->eye_height_steps = static_cast<uint16_t>(passing_rows);
     ddr_phy_env.last_vt_mdl_taps = detected_mdl;
 
+    if (ddr_phy_env.ami && ddr_phy_env.ami->top && ddr_phy_env.ami->top->is_active()) {
+        // clang-format off
+        const char* corner_str = corner_name(ddr_phy_env.corner, false);
+        // clang-format on
+        std::string csv_path = std::string(STR(LOG_DIR)) + "/ddr4_" + corner_str + "_eye_heatmap.csv";
+        ddr_phy_env.ami->top->export_eye_csv(csv_path);
+    }
+
+    ddr_phy_env.locked_vref = best_vref;
+    ddr_phy_env.locked_dqs_tap = best_tap;
     return 0;
 }
 
