@@ -133,7 +133,8 @@
           "patch": "third_party/lib/port/ibisami/v3.4.1_ibisami_patch.patch",
           "symlink": "third_party/lib/ibisami"
         }
-      ]
+      ],
+      "packages": ["python3-numpy", "python3-matplotlib"]
     },
     {
       "id": "wireless",

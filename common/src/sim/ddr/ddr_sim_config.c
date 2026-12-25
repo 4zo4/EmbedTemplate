@@ -37,3 +37,21 @@ const char *get_mem_name(int ch)
 
     return mem_names[ddr_cfg[ch].mem_type];
 }
+
+const char *corner_name(int corner, bool cap)
+{
+    switch (corner) {
+    case DDR_PROCESS_CORNER_TT:
+        return cap ? "TT" : "tt";
+    case DDR_PROCESS_CORNER_FF:
+        return cap ? "FF" : "ff";
+    case DDR_PROCESS_CORNER_SS:
+        return cap ? "SS" : "ss";
+    case DDR_PROCESS_CORNER_SF:
+        return cap ? "SF" : "sf";
+    case DDR_PROCESS_CORNER_FS:
+        return cap ? "FS" : "fs";
+    default:
+        return "";
+    }
+}

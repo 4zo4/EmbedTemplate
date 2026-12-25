@@ -135,11 +135,15 @@ static_assert(sizeof(MR) == DDR_MR_BYTE_SIZE, "DDR MR struct size mismatch");
 #define DDR_PROCESS_CORNER_TT (0x01U)
 #define DDR_PROCESS_CORNER_FF (0x02U)
 #define DDR_PROCESS_CORNER_SS (0x03U)
+#define DDR_PROCESS_CORNER_SF (0x04U)
+#define DDR_PROCESS_CORNER_FS (0x05U)
 // Silicon Process Corner Profiles (Passed via Mailbox CONFIG 0x08)
 typedef enum {
     DDR_CORNER_TT = DDR_PROCESS_CORNER_TT, // Typical-Typical
     DDR_CORNER_FF = DDR_PROCESS_CORNER_FF, // Fast-Fast
     DDR_CORNER_SS = DDR_PROCESS_CORNER_SS, // Slow-Slow
+    DDR_CORNER_SF = DDR_PROCESS_CORNER_SF, // Slow-Fast
+    DDR_CORNER_FS = DDR_PROCESS_CORNER_FS, // Fast-Slow
 } ddr_process_corner_t;
 
 // Helper bitfield macros
@@ -173,6 +177,28 @@ typedef enum {
 #define DDR_CFG_TEMP(temp_c) DDR_FIELD_SET(DDR_CFG_TEMP_MSB, DDR_CFG_TEMP_LSB, (int32_t)(temp_c))
 #define DDR_GET_TEMP(cfg) DDR_FIELD_GET_SIGNED(DDR_CFG_TEMP_MSB, DDR_CFG_TEMP_LSB, (cfg))
 
+/*
+ * Signal Impairment Injection Fields (DDR_CONFIG_REG @ +0x08, Bits [31:18])
+ * Bits [21:18] : Random/Sinusoidal Jitter in 0.5-tap units (0..15 -> 0.0..7.5 taps)
+ * Bits [26:22] : Voltage Noise in 4 mV units (0..31 -> 0..124 mV)
+ * Bits [31:27] : Extra Post-Cursor ISI Loss in 3% units (0..31 -> 0%..93%)
+ */
+#define DDR_CFG_JITTER_MSB (21U)
+#define DDR_CFG_JITTER_LSB (18U)
+#define DDR_CFG_NOISE_MSB (26U)
+#define DDR_CFG_NOISE_LSB (22U)
+#define DDR_CFG_ISI_MSB (31U)
+#define DDR_CFG_ISI_LSB (27U)
+
+#define DDR_CFG_JITTER_HALF_TAPS(x) DDR_FIELD_SET(DDR_CFG_JITTER_MSB, DDR_CFG_JITTER_LSB, (x))
+#define DDR_GET_JITTER_HALF_TAPS(c) DDR_FIELD_GET(DDR_CFG_JITTER_MSB, DDR_CFG_JITTER_LSB, (c))
+
+#define DDR_CFG_NOISE_4MV(x) DDR_FIELD_SET(DDR_CFG_NOISE_MSB, DDR_CFG_NOISE_LSB, (x))
+#define DDR_GET_NOISE_4MV(c) DDR_FIELD_GET(DDR_CFG_NOISE_MSB, DDR_CFG_NOISE_LSB, (c))
+
+#define DDR_CFG_ISI_3PCT(x) DDR_FIELD_SET(DDR_CFG_ISI_MSB, DDR_CFG_ISI_LSB, (x))
+#define DDR_GET_ISI_3PCT(c) DDR_FIELD_GET(DDR_CFG_ISI_MSB, DDR_CFG_ISI_LSB, (c))
+
 #define POLLS_TIMEOUT 1000000U // Timeout for mailbox polling loops (1M polls)
 
 #define LOG_DDR_CRITICAL(...) LOG_ENTITY_CRITICAL(ID_SYS(ENT_DDR), __VA_ARGS__)
@@ -191,11 +217,12 @@ typedef enum {
 int  init_ddr(int ch, uint8_t mem_type, uint32_t corner_profile, int16_t ambient_c);
 void lpddr5_notify_pvt_update(int ch, int32_t temp_c, int32_t volt_droop_mv);
 
+#endif // !DDR_SIM_HOST
+
 const char *get_mem_name(int ch);
+const char *corner_name(int corner, bool cap);
 
 extern const ddr_cfg_t ddr_cfg[]; // DDR configuration table
-
-#endif // !DDR_SIM_HOST
 
 #ifdef __cplusplus
 }
