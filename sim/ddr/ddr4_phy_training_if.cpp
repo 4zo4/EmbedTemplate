@@ -357,12 +357,25 @@ uint64_t axiReadLiteDram(int ch, uint32_t offset, uint32_t size)
 
 int ddr4_training(DdrMboxDdr4 &mbox, Vddr_sim *top)
 {
+    uint8_t jitter_half_taps = DDR_GET_JITTER_HALF_TAPS(mbox.config);
+
     uint8_t corner = DDR_GET_PROCESS_CORNER(mbox.config);
+    uint8_t noise_4mv = DDR_GET_NOISE_4MV(mbox.config);
+    uint8_t isi_3pct = DDR_GET_ISI_3PCT(mbox.config);
     int16_t temp_c = DDR_GET_TEMP(mbox.config);
 
+    char   imp_config_str[64] = {""};
+    size_t n = 0;
+
+    if (jitter_half_taps)
+        n += std::snprintf(imp_config_str + n, sizeof(imp_config_str) - n, ", jitter half taps=%u", jitter_half_taps);
+    if (noise_4mv)
+        n += std::snprintf(imp_config_str + n, sizeof(imp_config_str) - n, ", noise=%umV", noise_4mv * 4u);
+    if (isi_3pct)
+        n += std::snprintf(imp_config_str + n, sizeof(imp_config_str) - n, ", isi=%u%%", isi_3pct * 3u);
     // clang-format off
-    LOG_DDR_INFO("Running DDR4 3-stage PHY training (channel %d corner %s, temp=%d°C)...",
-        active_ddr4_ch, corner_name(corner, true), temp_c);
+    LOG_DDR_INFO("Running DDR4 3-stage PHY training (channel %d corner %s, temp=%d°C%s)...",
+        active_ddr4_ch, corner_name(corner, true), temp_c, imp_config_str);
     // clang-format on
     LOG_DDR_INFO("Starting DDR4 PHY Stage 1 analog training (MDL/ZQ/PBD/2D Eye)...");
     init_ddr4_phy_training(mbox.config);
@@ -395,10 +408,16 @@ int ddr4_training(DdrMboxDdr4 &mbox, Vddr_sim *top)
     return -1;
 }
 
-int dispatch_to_ddr4(DdrMbox *mbox, int ch)
+int dispatch_to_ddr4(DdrMbox *mbox, int ch, uint32_t event_notify)
 {
     ddr4[ch].ch = ch;
     active_ddr4_ch = ch;
-    auto &ddr4_mbox = *reinterpret_cast<DdrMboxDdr4 *>(&mbox[ch]);
-    return ddr4_training(ddr4_mbox, ddr4[ch].top);
+    if (event_notify & EVT_DDR_START_TRAIN) {
+        auto &ddr4_mbox = *reinterpret_cast<DdrMboxDdr4 *>(&mbox[ch]);
+        return ddr4_training(ddr4_mbox, ddr4[ch].top);
+    }
+    if (mbox[ch].status & DDR_STATUS_TRAIN_DONE) {
+        config_ddr4_impairments(mbox[ch].config); // post-training impairments config
+    }
+    return 0;
 }

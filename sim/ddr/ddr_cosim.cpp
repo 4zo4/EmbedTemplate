@@ -426,7 +426,7 @@ int main(int argc, char **argv)
             int mem_type = DDR_GET_MEM_TYPE(mbox[ch].config);
             int rc = 0;
             if (mem_type == MEM_TYPE_DDR4) {
-                rc = dispatch_to_ddr4(mbox, ch);
+                rc = dispatch_to_ddr4(mbox, ch, event_notify[ch]);
             } else if (mem_type == MEM_TYPE_LPDDR5) {
                 rc = dispatch_to_lpddr5(mbox, ch, event_notify[ch]);
             } else {

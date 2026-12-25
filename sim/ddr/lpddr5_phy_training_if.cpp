@@ -447,7 +447,7 @@ int lpddr5_training(DdrMboxLpddr5 &mbox, int ch, uint32_t event_notify)
 
 int lpddr5_ops(DdrMboxLpddr5 &mbox, int ch, uint32_t event_notify)
 {
-    LOG_DDR_DEBUG("%s: channel %d event=0x%08x dirty=0x%08x", __func__, ddr5[ch].ch, event_notify, mbox.dirty_bm);
+    LOG_DDR_DEBUG("%s: LPDDR5 channel %d event=0x%08x dirty=0x%08x", __func__, ddr5[ch].ch, event_notify, mbox.dirty_bm);
     if (event_notify & EVT_DDR_START_TRAIN) {
         return lpddr5_training(mbox, ch, event_notify);
     }
@@ -649,9 +649,8 @@ ddr_sim::PhyPinOps init_lpddr5_PinOps(Lpddr5ChSim_t *ch)
 
 } // namespace
 
-void config_lpddr5_impairments(int ch, uint32_t config)
+void config_lpddr5_impairments(int chl, uint32_t config)
 {
-    int            chl = get_sim_ch(ch);
     Lpddr5ChAmi_t *ami = ddr5[chl].ami;
     ddr_sim::config_ddr_impairments(&ami->cfg, config);
     ami->top->configure(ami->cfg);
@@ -659,10 +658,8 @@ void config_lpddr5_impairments(int ch, uint32_t config)
 
 int dispatch_to_lpddr5(DdrMbox *mbox, int ch, uint32_t event_notify)
 {
-    int            chl = get_sim_ch(ch);
-    Lpddr5ChAmi_t *ami = ddr5[chl].ami;
-    ddr_sim::config_ddr_impairments(&ami->cfg, mbox[ch].config);
-    ami->top->configure(ami->cfg);
+    int chl = get_sim_ch(ch);
+    config_lpddr5_impairments(chl, mbox[ch].config);
     auto &lpddr5_mbox = *reinterpret_cast<DdrMboxLpddr5 *>(&mbox[ch]);
     return lpddr5_ops(lpddr5_mbox, chl, event_notify);
 }

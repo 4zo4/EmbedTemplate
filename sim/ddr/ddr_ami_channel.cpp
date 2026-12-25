@@ -276,8 +276,9 @@ void DdrAmiChannel::rebuild_eye_cache()
     uint16_t best_w = 0;
     uint16_t best_h = 0;
 
-    int    j_taps = std::clamp(static_cast<int>(std::round(cfg_.jitter_rms_taps)), 0, 16);
-    double noise_norm = std::max(0.0, cfg_.noise_mv / 500.0);
+    int j_taps = std::clamp(static_cast<int>(std::round(cfg_.jitter_rms_taps)), 0, 16);
+    // 200 mV half-swing reference + residual uncompensated ISI closure
+    double noise_norm = std::max(0.0, cfg_.noise_mv / 200.0) + (0.35 * cfg_.extra_isi_loss);
 
     for (int vref = 0; vref < 128; ++vref) {
         double   v_norm = (static_cast<double>(vref) - (64.0 + vref_shift)) / 48.0;
