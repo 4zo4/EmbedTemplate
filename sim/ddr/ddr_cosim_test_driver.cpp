@@ -8,7 +8,10 @@
 #include "ddr_sim.h"
 #include "ddr_sim_lpddr5.h"
 #include "ddr_phy_training_if.h"
+#include "term_codes.h"
 #include "utils.h"
+
+#define MBOX_DIRTY_BIT(field) BIT(offsetof(DdrMboxLpddr5, field) >> 2)
 
 void init_ddr4_top(const volatile sig_atomic_t &terminated);
 
@@ -17,8 +20,8 @@ void (*sim_step[2])(uint32_t){};
 
 static void simStepCycles(uint32_t cycles)
 {
-    sim_step[0](cycles);
-    sim_step[1](cycles);
+    sim_step[0](cycles); // ddr4
+    sim_step[1](cycles); // lpddr5
 }
 
 const uint8_t profile[] = {DDR_PROCESS_CORNER_TT, DDR_PROCESS_CORNER_FF, DDR_PROCESS_CORNER_SS};
@@ -26,7 +29,7 @@ const int     num_profiles = true ? sizeof(profile) / sizeof(profile[0]) : 1;
 
 static bool run_ddr4_corner_sweep(DdrMbox *mbox)
 {
-    std::printf("\n[TEST 1] DDR4 Full 3-Stage PHY + LiteDRAM Corner Sweep (TT / FF / SS)\n");
+    std::printf("\n[TEST 1] DDR4 3-Stage PHY + LiteDRAM Corner Sweep (TT / FF / SS)\n");
 
     for (int ch = 0; ch < DDR_NUM_DDR4_CHANNELS; ++ch) {
         for (int i = 0; i < num_profiles; ++i) {
@@ -47,7 +50,7 @@ static bool run_ddr4_corner_sweep(DdrMbox *mbox)
 
 static bool run_lpddr5_corner_sweep(DdrMbox *mbox)
 {
-    std::printf("\n[TEST 2] LPDDR5 Full 6-Stage PHY + Loopback Corner Sweep (TT / FF / SS)\n");
+    std::printf("\n[TEST 2] LPDDR5 6-Stage PHY + Loopback Corner Sweep (TT / FF / SS)\n");
 
     for (int ch = DDR_NUM_DDR4_CHANNELS; ch < DDR_NUM_CHANNELS; ++ch) {
         for (int i = 0; i < num_profiles; ++i) {
@@ -57,6 +60,7 @@ static bool run_lpddr5_corner_sweep(DdrMbox *mbox)
                 DDR_CFG_PROCESS_CORNER(profile[i]) |
                 DDR_CFG_TEMP(25);
             lp_mbox.stage_mask = DDR_STAGE_ALL;
+            lp_mbox.dirty_bm = MBOX_DIRTY_BIT(config) | MBOX_DIRTY_BIT(stage_mask);
             int rc = dispatch_to_lpddr5(mbox, ch, EVT_DDR_START_TRAIN);
             // clang-format off
             std::printf("  LPDDR5 channel %d corner %s: rc=%d status=0x%08x WR0=%ux%u WR1=%ux%u\n",
@@ -67,12 +71,10 @@ static bool run_lpddr5_corner_sweep(DdrMbox *mbox)
                 std::fprintf(stderr, "  [FAIL] LPDDR5 channel %d corner %s training failed!\n", ch, corner_name(profile[i], true));
                 return false;
             }
-
             // Verify post-training DFI/FIFO loopback (0xA55A, DMI=1 -> 0x8001A55A)
             lp_mbox.fifo_wr_data = 0x0001A55AU;
             lp_mbox.ctrl = DDR_CTRL_FIFO_WRITE_TRIG;
             dispatch_to_lpddr5(mbox, ch, EVT_DDR_CTRL_UPDATE);
-
             lp_mbox.ctrl = DDR_CTRL_FIFO_READ_TRIG;
             dispatch_to_lpddr5(mbox, ch, EVT_DDR_CTRL_UPDATE);
             std::printf("  LPDDR5 Corner %s Loopback Read: 0x%08x\n", corner_name(profile[i], true), lp_mbox.fifo_rd_data);
@@ -91,9 +93,8 @@ static bool export_lpddr5_eye_heatmap()
 
     std::string root = STR(IBISAMI_DIR);
     std::string csv_path = std::string(STR(DDRSIM_DIR)) + "/lpddr5_channel_impulse.csv";
-    if (!ami.init(root + "/example_tx.so", root + "/example_rx.so", csv_path)) {
+    if (!ami.init(root + "/example_tx.so", root + "/example_rx.so", csv_path))
         return false;
-    }
 
     ddr_sim::AmiEqConfig cfg{};
     cfg.bit_time_ps = 156.25;
@@ -102,13 +103,12 @@ static bool export_lpddr5_eye_heatmap()
 
     ami.dump_eye_ascii(stdout, "LPDDR5-6400 Write Eye (DFE Active)");
     std::string out_csv = std::string(STR(LOG_DIR)) + "/lpddr5_eye_heatmap.csv";
-    if (ami.export_eye_csv(out_csv)) {
+    if (ami.export_eye_csv(out_csv))
         std::printf("  Exported 128x64 eye margin CSV to %s\n", out_csv.c_str());
-    }
     return true;
 }
 
-static bool run_channel_impairment_tests(DdrMbox *mbox)
+static bool run_channel_impairment_test(DdrMbox *mbox)
 {
     std::printf("\n[TEST 3] Channel Impairment Injection (Pre-Training & Post-Training AXI R/W)\n");
 
@@ -124,7 +124,12 @@ static bool run_channel_impairment_tests(DdrMbox *mbox)
                 DDR_CFG_NOISE_4MV(30) |        // 120 mV noise
                 DDR_CFG_ISI_3PCT(30);          // 90% extra ISI
             lp_mbox.stage_mask = DDR_STAGE_ALL;
-
+            lp_mbox.injected_dcd = 3;
+            lp_mbox.auto_vt_track = 1U;
+            lp_mbox.dirty_bm = MBOX_DIRTY_BIT(config) |
+                MBOX_DIRTY_BIT(stage_mask) |
+                MBOX_DIRTY_BIT(injected_dcd) |
+                MBOX_DIRTY_BIT(auto_vt_track);
             int rc = dispatch_to_lpddr5(mbox, ch, EVT_DDR_START_TRAIN);
             std::printf("  [Part A] LPDDR5 channel %d Closed-Eye Train: rc=%d status=0x%08x\n", ch, rc, lp_mbox.status);
             if (rc == 0 || !(lp_mbox.status & DDR_STATUS_TRAIN_ERR)) {
@@ -134,9 +139,9 @@ static bool run_channel_impairment_tests(DdrMbox *mbox)
         }
     }
 
-    // --- Part B: Post-Training Runtime Degradation on DDR4 Ch0 AXI R/W ---
+    // --- Part B: Post-Training Runtime Degradation on DDR4 channels AXI R/W ---
     {
-        constexpr uint32_t test_offset = 0x100;
+        constexpr uint32_t test_offset = 0x100; // dram offset
         constexpr uint64_t pattern = 0xDEADBEEFCAFEBABEULL;
 
         for (int ch = 0; ch < DDR_NUM_DDR4_CHANNELS; ++ch) {
@@ -204,7 +209,8 @@ int main()
 {
     DdrMbox mbox[DDR_NUM_CHANNELS]{};
 
-    std::fprintf(stderr, "\n[REGRESSION] Standalone DDR simulation test start\n");
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    std::printf("\n[REGRESSION] Standalone DDR simulation test start\n");
 
     init_ddr4_top(terminated);
     init_lpddr5_top();
@@ -212,16 +218,16 @@ int main()
     bool ok = true;
     ok = run_ddr4_corner_sweep(mbox) && ok;
     ok = run_lpddr5_corner_sweep(mbox) && ok;
-    ok = run_channel_impairment_tests(mbox) && ok;
+    ok = run_channel_impairment_test(mbox) && ok;
     ok = export_lpddr5_eye_heatmap() && ok;
 
     close_lpddr5_top();
     close_ddr4_top();
 
     if (!ok) {
-        std::fprintf(stderr, "\n[REGRESSION] Standalone DDR simulation test FAIL\n");
+        std::printf("\n[REGRESSION] Standalone DDR simulation test " UI_COLOR_RED "FAIL" UI_STYLE_RESET "\n");
         return 1;
     }
-    std::printf("\n[REGRESSION] DDR4 & LPDDR5 standalone RTL + IBIS-AMI tests PASS\n");
+    std::printf("\n[REGRESSION] DDR4 & LPDDR5 standalone RTL + IBIS-AMI tests " UI_COLOR_GREEN "PASS" UI_STYLE_RESET "\n");
     return 0;
 }

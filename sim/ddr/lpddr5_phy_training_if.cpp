@@ -228,6 +228,12 @@ static constexpr uint32_t LPDDR5_DIRTY_VOLT_MASK = BIT(offsetof(DdrMboxLpddr5, v
 static constexpr uint32_t LPDDR5_DIRTY_DCD_MASK = BIT(offsetof(DdrMboxLpddr5, injected_dcd) >> 2);
 static constexpr uint32_t LPDDR5_PVT_DIRTY_MASK = LPDDR5_DIRTY_TEMP_MASK | LPDDR5_DIRTY_VOLT_MASK | LPDDR5_DIRTY_DCD_MASK;
 
+static inline void config_ami_impairments(Lpddr5ChAmi_t *ami, uint32_t config)
+{
+    ddr_sim::config_ddr_impairments(&ami->cfg, config);
+    ami->top->configure(ami->cfg);
+}
+
 static void lpddr5_update_ami(Lpddr5ChAmi_t *ami, Vlpddr5_phy *top)
 {
     if (ami && ami->top && ami->top->is_active()) {
@@ -367,6 +373,7 @@ int lpddr5_training(DdrMboxLpddr5 &mbox, int ch, uint32_t event_notify)
     // clang-format on
 
     lpddr5_update_ami(ami, top);
+    config_ami_impairments(ami, mbox.config);
 
     bool        ok = pmu.RunTraining(mask);
     const auto &r = pmu.results();
@@ -542,15 +549,20 @@ ddr_sim::PhyPinOps init_lpddr5_PinOps(Lpddr5ChSim_t *ch)
         uint16_t rd = static_cast<uint16_t>(dut->phy_rd_data);
 
         if (is_valid && ami && ami->top && ami->top->is_active()) {
+            uint8_t tap = static_cast<uint8_t>(dut->phy_dq_tx_tap & 0x3FU);
             uint8_t wr_skew[16], tx_pbd[16];
             unpackNibbles64(dut->chan_wr_skew, wr_skew);
             unpackNibbles64(dut->phy_dq_tx_pbd, tx_pbd);
             uint16_t rd_l = ami->top->apply_channel_16b(
-                rd, ami->state.mr14_vref_dq_l, dut->phy_dq_tx_tap, wr_skew, tx_pbd, true
+                rd, ami->state.mr14_vref_dq_l, tap, wr_skew, tx_pbd, true
             );
             uint16_t rd_u = ami->top->apply_channel_16b(
-                rd, ami->state.mr15_vref_dq_u, dut->phy_dq_tx_tap, wr_skew, tx_pbd, true
+                rd, ami->state.mr15_vref_dq_u, tap, wr_skew, tx_pbd, true
             );
+            if (ami->top->eye_width_taps() == 0 || ami->top->eye_height_steps() == 0) {
+                rd_l = 0x0000U;
+                rd_u = 0x0000U;
+            }
             rd = (rd_l & 0x00FFU) | (rd_u & 0xFF00U);
         }
         return rd;
@@ -652,14 +664,14 @@ ddr_sim::PhyPinOps init_lpddr5_PinOps(Lpddr5ChSim_t *ch)
 void config_lpddr5_impairments(int chl, uint32_t config)
 {
     Lpddr5ChAmi_t *ami = ddr5[chl].ami;
-    ddr_sim::config_ddr_impairments(&ami->cfg, config);
-    ami->top->configure(ami->cfg);
+    config_ami_impairments(ami, config);
 }
 
 int dispatch_to_lpddr5(DdrMbox *mbox, int ch, uint32_t event_notify)
 {
     int chl = get_sim_ch(ch);
-    config_lpddr5_impairments(chl, mbox[ch].config);
+    if (!(event_notify & EVT_DDR_START_TRAIN))
+        config_lpddr5_impairments(chl, mbox[ch].config);
     auto &lpddr5_mbox = *reinterpret_cast<DdrMboxLpddr5 *>(&mbox[ch]);
     return lpddr5_ops(lpddr5_mbox, chl, event_notify);
 }
