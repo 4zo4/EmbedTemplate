@@ -15,12 +15,7 @@
 #include <iostream>
 #include <filesystem>
 
-#include "verilated.h"          // Core Verilator definitions
-#include "verilated_vcd_c.h"    // For .vcd waveform generation
-#include "Vddr_sim.h"           // Top-level class for sim_top.sv
-#include "Vddr_sim___024root.h" // Access to root scope (required for public signals)
-
-#include "system.h" // From LiteDRAM for cdelay()
+#include "verilated.h" // Core Verilator definitions
 
 #define DDR_SIM_HOST
 #include "ddr_sim.h"
@@ -28,11 +23,6 @@
 #include "log.h"
 #include "log_marker.h"
 #include "utils.h"
-
-extern "C" {
-#include "generated/csr.h"
-#include "generated/sdram_phy.h"
-}
 
 static_assert(IS_POW2(DDR_SYSCTRL_BYTE_SIZE), "DDR_SYSCTRL_BYTE_SIZE must be a power of 2");
 static_assert(IS_POW2(DDR_MBOX_BYTE_SIZE), "DDR_MBOX_BYTE_SIZE must be a power of 2");

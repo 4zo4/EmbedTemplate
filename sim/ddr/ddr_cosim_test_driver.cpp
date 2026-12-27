@@ -19,8 +19,6 @@
 #define MBOX_DIRTY_BIT(field) BIT(offsetof(DdrMboxLpddr5, field) >> 2)
 
 void init_ddr4_top(const volatile sig_atomic_t &terminated);
-int  log_file_open(const char *file_path);
-void log_file_close(void);
 
 volatile sig_atomic_t terminated = 0;
 void (*sim_step[2])(uint32_t){};
@@ -208,13 +206,9 @@ static bool run_channel_impairment_test(DdrMbox *mbox)
 int main()
 {
     DdrMbox     mbox[DDR_NUM_CHANNELS]{};
-    std::string log_file{};
 
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log_set_level(DOMAIN_SYS, ENTITY_DDR, LOG_LEVEL_INFO);
-    log_file = get_log_path("ddr_sim_test.log");
-    setup_log_file(log_file.c_str());
-    log_file_open(log_file.c_str());
 
 #if defined(ENABLE_TRACE) && (ENABLE_TRACE == 1)
     Verilated::traceEverOn(true);
@@ -237,6 +231,5 @@ int main()
         return 1;
     }
     std::printf("\n[REGRESSION] DDR4 & LPDDR5 standalone RTL + IBIS-AMI tests " UI_COLOR_GREEN "PASS" UI_STYLE_RESET "\n");
-    log_file_close();
     return 0;
 }

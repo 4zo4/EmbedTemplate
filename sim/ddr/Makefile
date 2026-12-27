@@ -46,6 +46,16 @@ PLOT_EYE_GEN := $(DDRSIM_DIR)/plot_eye_heatmap.py
 EYE_CSVS := $(wildcard $(LOG_DIR)/*_eye_heatmap.csv)
 EYE_PNGS := $(EYE_CSVS:.csv=.png)
 
+# Rotate log file before redirecting output: $(call setup_log_file,<file_path>,[max_backups])
+define setup_log_file
+	@mkdir -p $(dir $(1))
+	@rm -f $(1).$(or $(2),2)
+	@for i in $$(seq $$(($(or $(2),2) - 1)) -1 1); do \
+		[ -f $(1).$$i ] && mv $(1).$$i $(1).$$((i + 1)) || true; \
+	done
+	@[ -s $(1) ] && mv $(1) $(1).1 || true
+endef
+
 # --- HDL Sources ---
 # Custom LPDDR5 PHY HDL sources
 LPDDR5_PHY_HDL_SOURCES = \
@@ -145,7 +155,8 @@ $(LPDDR5_EYE_CSV):
 
 test: $(TARGET_PATH)
 	@echo "Running DDR Simulation Test..."
-	@$(TARGET_PATH) 2>&1 | tee $(LOG_DIR)/ddr_sim_test.log
+	$(call setup_log_file,$(LOG_DIR)/ddr_sim_test.log,2)
+	@$(TARGET_PATH) 2>&1 | tee -a $(LOG_DIR)/ddr_sim_test.log
 
 $(LITEDRAM_HDL): $(LITEDRAM_YAML)
 	@mkdir -p $(LITEDRAM_GEN_DIR)

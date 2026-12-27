@@ -425,8 +425,9 @@ int lpddr5_training(DdrMboxLpddr5 &mbox, int ch, uint32_t event_notify)
                 // clang-format off
                 const char* corner_str = corner_name(corner, false);
                 std::string csv_path = std::string(STR(LOG_DIR)) + "/lpddr5_ch" +
-                                    std::to_string(ddr5[ch].ch) + "_" + corner_str + "_eye_heatmap.csv";
+                                       std::to_string(ddr5[ch].ch) + "_" + corner_str + "_eye_heatmap.csv";
                 // clang-format on
+                setup_log_file(csv_path.c_str());
                 ddr5[ch].ami->top->export_eye_csv(csv_path);
 
                 corner_str = corner_name(corner, true);

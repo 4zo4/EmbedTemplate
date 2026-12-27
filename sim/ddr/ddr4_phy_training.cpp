@@ -33,6 +33,8 @@ static struct {
     Ddr4ChAmi_t         *ami;
 } ddr_phy_env;
 
+void setup_log_file(const char *file_path_str, int max_backups = 2);
+
 void config_ddr4_impairments(uint32_t config)
 {
     ddr_sim::config_ddr_impairments(&ddr_phy_env.ami->cfg, config);
@@ -297,6 +299,7 @@ int32_t start_ddr4_phy_training(ddr_phy_telemetry_t *out_telem)
             std::string csv_path = std::string(STR(LOG_DIR)) + "/ddr4_ch" +
                                    std::to_string(ch) + "_" + corner_str + "_eye_heatmap.csv";
             // clang-format on
+            setup_log_file(csv_path.c_str());
             ddr_phy_env.ami->top->export_eye_csv(csv_path);
 
             corner_str = corner_name(ddr_phy_env.corner, true);
