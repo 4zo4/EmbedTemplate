@@ -9,7 +9,6 @@
 #include "Vddr_sim___024root.h" // Access to root scope (required for public signals)
 
 #define DDR_SIM_HOST
-// #include "ddr_ami_channel.h"
 #include "ddr_sim.h"
 #include "ddr_sim_ddr4.h"
 #include "ddr4_phy_training.h"
@@ -81,6 +80,11 @@ static inline uint64_t impair_axi_data(int ch, uint32_t offset, uint64_t data, u
 {
     uint64_t impaired = impair_ddr_channel(ch, offset, data);
     return impaired & mask;
+}
+
+int get_active_ddr4_channel()
+{
+    return active_ddr4_ch;
 }
 
 void init_axi(int ch)

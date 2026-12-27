@@ -36,9 +36,15 @@ IBISAMI_DIR ?= $(PROJECT_ROOT)/third_party/lib/ibisami
 IMPULSE_GEN := $(DDRSIM_DIR)/gen_ddr_impulse.py
 IMPULSE_CSVS := $(DDRSIM_DIR)/ddr4_channel_impulse.csv $(DDRSIM_DIR)/lpddr5_channel_impulse.csv
 
-LPDDR5_EYE_CSV := $(LOG_DIR)/lpddr5_eye_heatmap.csv
-LPDDR5_EYE_PNG := $(LOG_DIR)/lpddr5_eye_heatmap.png
+# Process corner profile (1=TT, 2=FF, 3=SS)
+EYE_DDR4_CH ?= 0
+EYE_DDR4_CORNER ?= 2
+EYE_LPDDR5_CH ?= 0
+EYE_LPDDR5_CORNER ?= 3
+
 PLOT_EYE_GEN := $(DDRSIM_DIR)/plot_eye_heatmap.py
+EYE_CSVS := $(wildcard $(LOG_DIR)/*_eye_heatmap.csv)
+EYE_PNGS := $(EYE_CSVS:.csv=.png)
 
 # --- HDL Sources ---
 # Custom LPDDR5 PHY HDL sources
@@ -84,7 +90,10 @@ OFLAGS ?= $(if $(filter 1,$(ENABLE_DEBUG)),-g -O0,-O3)
 
 VFLAGS := $(NFLAGS)
 PHY_VFLAGS = $(strip -I$(DDRSIM_HDL_DIR) $(NFLAGS))
-CFLAGS = $(strip -fPIC -ffunction-sections -fdata-sections $(OFLAGS) $(INC_FLAGS) -I$(PHY_BUILD_DIR) -DLOG_DIR=$(LOG_DIR) -DDDRSIM_DIR=$(DDRSIM_DIR) -DIBISAMI_DIR=$(IBISAMI_DIR))
+CFLAGS = $(strip -fPIC -ffunction-sections -fdata-sections $(OFLAGS) $(INC_FLAGS) -I$(PHY_BUILD_DIR) \
+              -DLOG_DIR=$(LOG_DIR) -DDDRSIM_DIR=$(DDRSIM_DIR) -DIBISAMI_DIR=$(IBISAMI_DIR)) \
+			  -DEYE_DDR4_CH=$(EYE_DDR4_CH) -DEYE_DDR4_CORNER=$(EYE_DDR4_CORNER) \
+              -DEYE_LPDDR5_CH=$(EYE_LPDDR5_CH) -DEYE_LPDDR5_CORNER=$(EYE_LPDDR5_CORNER)
 LDFLAGS = -Wl,--gc-sections -lpthread -ldl
 
 ifeq ($(ENABLE_DEBUG),1)
@@ -136,7 +145,7 @@ $(LPDDR5_EYE_CSV):
 
 test: $(TARGET_PATH)
 	@echo "Running DDR Simulation Test..."
-	@$(TARGET_PATH) -w 2>&1 | tee $(LOG_DIR)/ddr_sim_test.log
+	@$(TARGET_PATH) 2>&1 | tee $(LOG_DIR)/ddr_sim_test.log
 
 $(LITEDRAM_HDL): $(LITEDRAM_YAML)
 	@mkdir -p $(LITEDRAM_GEN_DIR)
@@ -176,8 +185,16 @@ endif
 		--build 2>&1 | tr -s ' '
 	@echo "$(CUR_BUILD_FLAGS)" > $(BUILD_FLAGS_FILE)
 
-plot: $(LPDDR5_EYE_CSV)
-	$(PLOT_EYE_GEN) -i $(LPDDR5_EYE_CSV) -o $(LPDDR5_EYE_PNG)
+$(LOG_DIR)/%_eye_heatmap.png: $(LOG_DIR)/%_eye_heatmap.csv $(PLOT_EYE_GEN)
+	@python3 $(PLOT_EYE_GEN) -i $< -o $@
+
+plot:
+ifeq ($(EYE_CSVS),)
+	@$(MAKE) test
+	@$(MAKE) plot
+else
+	@$(MAKE) $(EYE_PNGS)
+endif
 
 wave:
 	gtkwave $(WAVEFORM_NAME).vcd &

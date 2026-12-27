@@ -421,15 +421,16 @@ int lpddr5_training(DdrMboxLpddr5 &mbox, int ch, uint32_t event_notify)
 
         if (ddr5[ch].ami && ddr5[ch].ami->top && ddr5[ch].ami->top->is_active()) {
             uint8_t corner = DDR_GET_PROCESS_CORNER(mbox.config);
-            // clang-format off
-            const char* corner_str = corner_name(corner, false);
-            std::string csv_path = std::string(STR(LOG_DIR)) + "/lpddr5_ch" +
-                                   std::to_string(ddr5[ch].ch) + "_" + corner_str + "_eye_heatmap.csv";
-            // clang-format on
-            ddr5[ch].ami->top->export_eye_csv(csv_path);
+            if (ch == EYE_LPDDR5_CH && corner == EYE_LPDDR5_CORNER) {
+                // clang-format off
+                const char* corner_str = corner_name(corner, false);
+                std::string csv_path = std::string(STR(LOG_DIR)) + "/lpddr5_ch" +
+                                    std::to_string(ddr5[ch].ch) + "_" + corner_str + "_eye_heatmap.csv";
+                // clang-format on
+                ddr5[ch].ami->top->export_eye_csv(csv_path);
 
-            if (ch == DDR_NUM_DDR4_CHANNELS && corner == DDR_PROCESS_CORNER_TT) {
-                std::string title = "LPDDR5-6400 Ch" + std::to_string(ddr5[ch].ch) + " TT Write Eye (DFE Active)";
+                corner_str = corner_name(corner, true);
+                std::string title = "LPDDR5-6400 Ch" + std::to_string(ddr5[ch].ch) + " " + corner_str + " Write Eye (DFE Active)";
                 ddr5[ch].ami->top->dump_eye_ascii(stdout, title.c_str());
             }
         }

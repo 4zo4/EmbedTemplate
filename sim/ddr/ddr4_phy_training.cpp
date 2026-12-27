@@ -166,6 +166,7 @@ int32_t start_ddr4_phy_training(ddr_phy_telemetry_t *out_telem)
         return -1;
 
     std::memset(out_telem, 0, sizeof(*out_telem));
+    int ch = get_active_ddr4_channel();
 
     // Stage 1: Master Delay Line (MDL) 360-deg Tap Sweep
     uint32_t detected_mdl = 0;
@@ -212,8 +213,8 @@ int32_t start_ddr4_phy_training(ddr_phy_telemetry_t *out_telem)
         }
         if (left == 255) {
             // clang-format off
-            LOG_DDR_ERROR("DDR4 Stage 4 PBD fail on bit=%u: corner %s mdl=%u dqs_90=%u skew=%d vref=%u ami_active=%d",
-                b, corner_name(ddr_phy_env.corner, true), detected_mdl, dqs_90deg, ddr_phy_env.pcb_dq_skew_taps[b],
+            LOG_DDR_ERROR("DDR4 channel %d Stage 4 PBD fail on bit=%u: corner %s mdl=%u dqs_90=%u skew=%d vref=%u ami_active=%d",
+                ch, b, corner_name(ddr_phy_env.corner, true), detected_mdl, dqs_90deg, ddr_phy_env.pcb_dq_skew_taps[b],
                 ddr_phy_env.true_eye_center_vref, (ddr_phy_env.ami && ddr_phy_env.ami->top) ? ddr_phy_env.ami->top->is_active() : 0);
             // clang-format on
             return -3;
@@ -290,11 +291,18 @@ int32_t start_ddr4_phy_training(ddr_phy_telemetry_t *out_telem)
     ddr_phy_env.last_vt_mdl_taps = detected_mdl;
 
     if (ddr_phy_env.ami && ddr_phy_env.ami->top && ddr_phy_env.ami->top->is_active()) {
-        // clang-format off
-        const char* corner_str = corner_name(ddr_phy_env.corner, false);
-        // clang-format on
-        std::string csv_path = std::string(STR(LOG_DIR)) + "/ddr4_" + corner_str + "_eye_heatmap.csv";
-        ddr_phy_env.ami->top->export_eye_csv(csv_path);
+        if (ch == EYE_DDR4_CH && ddr_phy_env.corner == EYE_DDR4_CORNER) {
+            const char *corner_str = corner_name(ddr_phy_env.corner, false);
+            // clang-format off
+            std::string csv_path = std::string(STR(LOG_DIR)) + "/ddr4_ch" +
+                                   std::to_string(ch) + "_" + corner_str + "_eye_heatmap.csv";
+            // clang-format on
+            ddr_phy_env.ami->top->export_eye_csv(csv_path);
+
+            corner_str = corner_name(ddr_phy_env.corner, true);
+            std::string title = "DDR4-3200 Ch" + std::to_string(ch) + " " + corner_str + " Write Eye (DFE Off)";
+            ddr_phy_env.ami->top->dump_eye_ascii(stdout, title.c_str());
+        }
     }
 
     ddr_phy_env.locked_vref = best_vref;

@@ -3,6 +3,7 @@
 import argparse
 import csv
 import os
+import re
 import sys
 
 try:
@@ -37,6 +38,19 @@ def load_eye_csv(csv_path):
     vref_arr = np.array(vrefs, dtype=int)[order]
     grid = np.array(rows, dtype=float)[order, :]
     return vref_arr, grid
+
+def format_title_from_csv(csv_path):
+    """Build a descriptive chart title from '<phy>_ch<N>_<corner>_eye_heatmap.csv'."""
+    stem = os.path.splitext(os.path.basename(csv_path))[0]
+    m = re.match(r"^(ddr4|lpddr5)_ch(\d+)_([a-z]+)_eye_heatmap$", stem, re.IGNORECASE)
+    if m:
+        phy = m.group(1).lower()
+        ch = m.group(2)
+        corner = m.group(3).upper()
+        if phy == "lpddr5":
+            return f"LPDDR5-6400 Ch{ch} {corner} Write Eye Diagram (IBIS-AMI + DFE Active)"
+        return f"DDR4-3200 Ch{ch} {corner} Write Eye Diagram (IBIS-AMI + DFE Off)"
+    return f"IBIS-AMI 2D Data Eye Diagram ({os.path.basename(csv_path)})"
 
 def compute_eye_metrics(vrefs, grid, threshold=0.02):
     """Compute max passing width, center height, and peak margin coordinates."""
@@ -82,7 +96,6 @@ def plot_eye(csv_path, png_path, title=None, threshold=0.02):
     taps = np.arange(grid.shape[1])
     fig, ax = plt.subplots(figsize=(10, 6), dpi=150)
 
-    # Mask closed regions below -0.25 so open eye contours stand out clearly
     clipped = np.clip(grid, -0.25, 1.0)
     im = ax.imshow(
         clipped,
@@ -94,7 +107,6 @@ def plot_eye(csv_path, png_path, title=None, threshold=0.02):
         vmax=1.0,
     )
 
-    # Draw passing boundary contour (margin == threshold) and inner core contours
     tap_grid, vref_grid = np.meshgrid(taps, vrefs)
     cs_pass = ax.contour(
         tap_grid, vref_grid, grid,
@@ -108,7 +120,6 @@ def plot_eye(csv_path, png_path, title=None, threshold=0.02):
         colors=["white"], linewidths=0.8, linestyles="--", alpha=0.75
     )
 
-    # Mark nominal center strobe (tap=32) and peak margin coordinate
     ax.axvline(32, color="cyan", linestyle=":", linewidth=1.1, alpha=0.8, label="Nominal Center (Tap 32)")
     ax.plot(
         metrics["peak_tap"], metrics["peak_vref"],
@@ -119,7 +130,7 @@ def plot_eye(csv_path, png_path, title=None, threshold=0.02):
     cbar = fig.colorbar(im, ax=ax, pad=0.02)
     cbar.set_label("Normalized Voltage Margin (V / V_swing)", fontsize=10)
 
-    plot_title = title or f"IBIS-AMI 2D Data Eye Diagram ({os.path.basename(csv_path)})"
+    plot_title = title or format_title_from_csv(csv_path)
     ax.set_title(plot_title, fontsize=12, fontweight="bold", pad=10)
     ax.set_xlabel("PI Delay Tap (0..63 = 1.0 UI)", fontsize=10)
     ax.set_ylabel("Receiver Vref DAC Code (0..127)", fontsize=10)
@@ -141,33 +152,32 @@ def plot_eye(csv_path, png_path, title=None, threshold=0.02):
     plt.close(fig)
     print(f"[✓ Plot] Saved 2D eye diagram to {png_path} ({summary})")
 
-def main():
-    script_dir = os.path.dirname(os.path.abspath(__file__))
-    default_log_dir = os.path.abspath(os.path.join(script_dir, "..", "..", "logs"))
 
+def main():
     parser = argparse.ArgumentParser(description="Plot 2D eye diagram PNG from IBIS-AMI CSV heatmap.")
     parser.add_argument(
         "-i", "--input",
-        default=os.path.join(default_log_dir, "lpddr5_eye_heatmap.csv"),
-        help="Input 128x64 eye margin CSV path (default: ../logs/lpddr5_eye_heatmap.csv)"
+        required=True,
+        help="Input 128x64 eye margin CSV path (e.g., logs/lpddr5_ch2_ss_eye_heatmap.csv)"
     )
     parser.add_argument(
         "-o", "--output",
-        default=os.path.join(default_log_dir, "lpddr5_eye_heatmap.png"),
-        help="Output PNG image path (default: ../logs/llpddr5_eye_heatmap.png)"
+        default=None,
+        help="Output PNG image path (default: <input_stem>.png)"
     )
     parser.add_argument(
         "-t", "--title",
-        default="LPDDR5-6400 Write Eye Diagram (IBIS-AMI + DFE Active)",
-        help="Custom chart title (default: LPDDR5-6400 Write Eye Diagram)"
+        default=None,
+        help="Custom chart title (default: auto-derived from CSV filename)"
     )
     args = parser.parse_args()
 
     if not os.path.exists(args.input):
-        sys.stderr.write(f"[Error] Eye CSV not found: {args.input} (run 'make test' first)\n")
+        sys.stderr.write(f"[Error] Eye CSV not found: {args.input}\n")
         sys.exit(1)
 
-    plot_eye(args.input, args.output, title=args.title)
+    output_path = args.output or (os.path.splitext(args.input)[0] + ".png")
+    plot_eye(args.input, output_path, title=args.title)
 
 if __name__ == "__main__":
     main()

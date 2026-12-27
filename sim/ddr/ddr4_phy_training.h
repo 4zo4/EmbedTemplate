@@ -36,6 +36,7 @@ typedef struct {
 void init_ddr4_phy_training(uint32_t config);
 
 void close_ddr4_phy();
+int  get_active_ddr4_channel();
 
 /**
  * @brief Execute full boot calibration pipeline:

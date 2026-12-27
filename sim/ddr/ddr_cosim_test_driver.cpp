@@ -2,21 +2,31 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <filesystem>
+
+#include "verilated.h" // Core Verilator definitions
 
 #define DDR_SIM_HOST
 #include "ddr_ami_channel.h"
 #include "ddr_sim.h"
 #include "ddr_sim_lpddr5.h"
 #include "ddr_phy_training_if.h"
+#include "log.h"
+#include "log_marker.h"
 #include "term_codes.h"
 #include "utils.h"
 
 #define MBOX_DIRTY_BIT(field) BIT(offsetof(DdrMboxLpddr5, field) >> 2)
 
 void init_ddr4_top(const volatile sig_atomic_t &terminated);
+int  log_file_open(const char *file_path);
+void log_file_close(void);
 
 volatile sig_atomic_t terminated = 0;
 void (*sim_step[2])(uint32_t){};
+
+const uint8_t profile[] = {DDR_PROCESS_CORNER_TT, DDR_PROCESS_CORNER_FF, DDR_PROCESS_CORNER_SS};
+const int     num_profiles = true ? sizeof(profile) / sizeof(profile[0]) : 1;
 
 static void simStepCycles(uint32_t cycles)
 {
@@ -24,8 +34,19 @@ static void simStepCycles(uint32_t cycles)
     sim_step[1](cycles); // lpddr5
 }
 
-const uint8_t profile[] = {DDR_PROCESS_CORNER_TT, DDR_PROCESS_CORNER_FF, DDR_PROCESS_CORNER_SS};
-const int     num_profiles = true ? sizeof(profile) / sizeof(profile[0]) : 1;
+static std::string get_log_path(const std::string &filename)
+{
+    std::filesystem::path dir(STR(LOG_DIR));
+    std::error_code       ec;
+    std::filesystem::create_directories(dir, ec);
+    return (dir / filename).string();
+}
+
+std::string get_vcd_path(const char *waveform_name)
+{
+    std::string filename = std::string(waveform_name) + ".vcd";
+    return get_log_path(filename);
+}
 
 static bool run_ddr4_corner_sweep(DdrMbox *mbox)
 {
@@ -33,13 +54,13 @@ static bool run_ddr4_corner_sweep(DdrMbox *mbox)
 
     for (int ch = 0; ch < DDR_NUM_DDR4_CHANNELS; ++ch) {
         for (int i = 0; i < num_profiles; ++i) {
-            std::memset(&mbox[0], 0, sizeof(DdrMbox));
-            mbox[0].config = DDR_CFG_MEM_TYPE(MEM_TYPE_DDR4) |
+            std::memset(&mbox[ch], 0, sizeof(DdrMbox));
+            mbox[ch].config = DDR_CFG_MEM_TYPE(MEM_TYPE_DDR4) |
                 DDR_CFG_PROCESS_CORNER(profile[i]) |
                 DDR_CFG_TEMP(25);
             int rc = dispatch_to_ddr4(mbox, ch, EVT_DDR_START_TRAIN);
             std::printf("  DDR4 channel %d Corner %s: rc=%d status=0x%08x\n", ch, corner_name(profile[i], true), rc, mbox[ch].status);
-            if (rc != 0 || (mbox[0].status & DDR_STATUS_TRAIN_ERR)) {
+            if (rc != 0 || (mbox[ch].status & DDR_STATUS_TRAIN_ERR)) {
                 std::fprintf(stderr, "  [FAIL] DDR4 channel %d corner %s failed!\n", ch, corner_name(profile[i], true));
                 return false;
             }
@@ -84,27 +105,6 @@ static bool run_lpddr5_corner_sweep(DdrMbox *mbox)
             }
         }
     }
-    return true;
-}
-
-static bool export_lpddr5_eye_heatmap()
-{
-    ddr_sim::DdrAmiChannel ami;
-
-    std::string root = STR(IBISAMI_DIR);
-    std::string csv_path = std::string(STR(DDRSIM_DIR)) + "/lpddr5_channel_impulse.csv";
-    if (!ami.init(root + "/example_tx.so", root + "/example_rx.so", csv_path))
-        return false;
-
-    ddr_sim::AmiEqConfig cfg{};
-    cfg.bit_time_ps = 156.25;
-    cfg.dfe_mode = 2;
-    ami.configure(cfg);
-
-    ami.dump_eye_ascii(stdout, "LPDDR5-6400 Write Eye (DFE Active)");
-    std::string out_csv = std::string(STR(LOG_DIR)) + "/lpddr5_eye_heatmap.csv";
-    if (ami.export_eye_csv(out_csv))
-        std::printf("  Exported 128x64 eye margin CSV to %s\n", out_csv.c_str());
     return true;
 }
 
@@ -207,19 +207,27 @@ static bool run_channel_impairment_test(DdrMbox *mbox)
 
 int main()
 {
-    DdrMbox mbox[DDR_NUM_CHANNELS]{};
+    DdrMbox     mbox[DDR_NUM_CHANNELS]{};
+    std::string log_file{};
 
     std::setvbuf(stdout, nullptr, _IONBF, 0);
-    std::printf("\n[REGRESSION] Standalone DDR simulation test start\n");
+    log_set_level(DOMAIN_SYS, ENTITY_DDR, LOG_LEVEL_INFO);
+    log_file = get_log_path("ddr_sim_test.log");
+    setup_log_file(log_file.c_str());
+    log_file_open(log_file.c_str());
 
+#if defined(ENABLE_TRACE) && (ENABLE_TRACE == 1)
+    Verilated::traceEverOn(true);
+#endif
     init_ddr4_top(terminated);
     init_lpddr5_top();
+
+    std::printf("\n[REGRESSION] Standalone DDR simulation test start\n");
 
     bool ok = true;
     ok = run_ddr4_corner_sweep(mbox) && ok;
     ok = run_lpddr5_corner_sweep(mbox) && ok;
     ok = run_channel_impairment_test(mbox) && ok;
-    ok = export_lpddr5_eye_heatmap() && ok;
 
     close_lpddr5_top();
     close_ddr4_top();
@@ -229,5 +237,6 @@ int main()
         return 1;
     }
     std::printf("\n[REGRESSION] DDR4 & LPDDR5 standalone RTL + IBIS-AMI tests " UI_COLOR_GREEN "PASS" UI_STYLE_RESET "\n");
+    log_file_close();
     return 0;
 }
