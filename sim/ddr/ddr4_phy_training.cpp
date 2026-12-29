@@ -41,6 +41,21 @@ void config_ddr4_impairments(uint32_t config)
     ddr_phy_env.ami->top->configure(ddr_phy_env.ami->cfg);
 }
 
+static inline int16_t corner_base_temp(ddr_process_corner_t corner)
+{
+    switch (corner) {
+    case DDR_CORNER_FF:
+        return 0;
+    case DDR_CORNER_SS:
+        return 95;
+    case DDR_CORNER_SF:
+    case DDR_CORNER_FS:
+    case DDR_CORNER_TT:
+    default:
+        return 25;
+    }
+}
+
 static void init_ami(uint32_t config)
 {
     if (!ddr_phy_env.ami)
@@ -58,14 +73,9 @@ static void init_ami(uint32_t config)
     ddr_phy_env.ami->cfg = ddr_sim::AmiEqConfig{};
     ddr_phy_env.ami->cfg.dfe_mode = 0;        // DDR4 has no RX DFE
     ddr_phy_env.ami->cfg.bit_time_ps = 312.5; // DDR4-3200 UI
-    // clang-format off
-    ddr_phy_env.ami->cfg.temp_c = (ddr_phy_env.corner == DDR_CORNER_FF) ? 0 :
-                                  (ddr_phy_env.corner == DDR_CORNER_SS) ? 95 :
-                                                                          25;
-    ddr_phy_env.ami->cfg.volt_delta_mv = (ddr_phy_env.corner == DDR_CORNER_FF) ? 10 :
-                                         (ddr_phy_env.corner == DDR_CORNER_SS) ? -10 :
-                                                                                 0;
-    // clang-format on
+    ddr_phy_env.ami->cfg.temp_c = corner_base_temp(ddr_phy_env.corner);
+    ddr_phy_env.ami->cfg.volt_delta_mv = corner_volt_offset(ddr_phy_env.corner);
+
     config_ddr4_impairments(config);
 }
 
@@ -88,6 +98,16 @@ void init_ddr4_phy_training(uint32_t config)
         ddr_phy_env.true_mdl_360_taps = 158; /* Slow gates = more taps per T_CLK */
         ddr_phy_env.true_zq_pu = 54;         /* Weaker PMOS = more legs for 240R */
         ddr_phy_env.true_zq_pd = 59;
+        break;
+    case DDR_CORNER_SF:
+        ddr_phy_env.true_mdl_360_taps = 112; /* Balanced NMOS/PMOS gate delay (~TT) */
+        ddr_phy_env.true_zq_pu = 28;         /* Fast PMOS = fewer legs for 240R */
+        ddr_phy_env.true_zq_pd = 59;         /* Slow NMOS = more legs for 240R */
+        break;
+    case DDR_CORNER_FS:
+        ddr_phy_env.true_mdl_360_taps = 112; /* Balanced NMOS/PMOS gate delay (~TT) */
+        ddr_phy_env.true_zq_pu = 54;         /* Slow PMOS = more legs for 240R */
+        ddr_phy_env.true_zq_pd = 31;         /* Fast NMOS = fewer legs for 240R */
         break;
     case DDR_CORNER_TT:
     default:
@@ -325,11 +345,7 @@ int32_t run_ddr4_phy_vt_tracking_tick(int32_t temp_delta_c)
         return 0;
 
     if (ddr_phy_env.ami && ddr_phy_env.ami->top && ddr_phy_env.ami->top->is_active()) {
-        // clang-format off
-        int32_t base_temp = (ddr_phy_env.corner == DDR_CORNER_FF) ? 0 :
-                            (ddr_phy_env.corner == DDR_CORNER_SS) ? 95 :
-                                                                    25;
-        // clang-format on
+        int32_t base_temp = corner_base_temp(ddr_phy_env.corner);
         int16_t new_temp = static_cast<int16_t>(base_temp + temp_delta_c);
         if (ddr_phy_env.ami->cfg.temp_c != new_temp) {
             ddr_phy_env.ami->cfg.temp_c = new_temp;

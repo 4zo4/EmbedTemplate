@@ -155,15 +155,15 @@ typedef enum {
 #define DDR_CLEAR_MASK(mask, reg) ((uint32_t)(reg) & ~(uint32_t)(mask))
 /*
  * DDR Mailbox Configuration Fields (DDR_CONFIG_REG @ +0x08)
- *   Bits [1:0]   : Process corner profile (1=TT, 2=FF, 3=SS)
- *   Bits [3:2]   : Reserved
+ *   Bits [2:0]   : Process corner profile (1=TT, 2=FF, 3=SS, 4=SF, 5=FS)
+ *   Bit  [3]     : Reserved
  *   Bits [7:4]   : DDR memory type (0..15: 1=DDR4, 2=LPDDR5, ...)
- *   Bits [17:8]  : Signed temperature in deg C (10-bit: -512..+511 C)
+ *   Bits [17:8]  : Signed temperature in deg C (10-bit: -512..+511 °C)
  *   Bits [31:18] : Reserved
  */
 
 // DDR Mailbox Configuration Field Ranges (MSB, LSB)
-#define DDR_CFG_CORNER_MSB (1U)
+#define DDR_CFG_CORNER_MSB (2U)
 #define DDR_CFG_CORNER_LSB (0U)
 #define DDR_CFG_MEM_TYPE_MSB (7U)
 #define DDR_CFG_MEM_TYPE_LSB (4U)

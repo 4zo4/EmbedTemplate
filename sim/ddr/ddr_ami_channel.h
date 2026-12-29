@@ -112,13 +112,42 @@ class DdrAmiChannel {
     uint16_t                               cached_eye_height_ = 0;
 };
 
-#ifdef DDR_CONFIG_REG
+#ifdef DDR_CONFIG_REG // for ddr_sim.h
 static inline void config_ddr_impairments(ddr_sim::AmiEqConfig *cfg, uint32_t config)
 {
     cfg->jitter_rms_taps = static_cast<double>(DDR_GET_JITTER_HALF_TAPS(config)) * 0.5;
     cfg->noise_mv = static_cast<double>(DDR_GET_NOISE_4MV(config)) * 4.0;
     cfg->extra_isi_loss = static_cast<double>(DDR_GET_ISI_3PCT(config)) * 0.03;
 }
-#endif
+#endif // DDR_CONFIG_REG
 
 } // namespace ddr_sim
+
+#ifdef DDR_CONFIG_REG // for ddr_sim.h
+static inline int8_t corner_volt_offset(ddr_process_corner_t corner)
+{
+    switch (corner) {
+    case DDR_CORNER_FF:
+        return -10;
+    case DDR_CORNER_SS:
+        return +10;
+    case DDR_CORNER_SF:
+    case DDR_CORNER_FS:
+    case DDR_CORNER_TT:
+    default:
+        return 0;
+    }
+}
+
+static inline int8_t corner_dcd_offset(ddr_process_corner_t corner)
+{
+    switch (corner) {
+    case DDR_CORNER_SF:
+        return +3; // Slow NMOS / Fast PMOS WCK duty-cycle skew
+    case DDR_CORNER_FS:
+        return -3; // Fast NMOS / Slow PMOS WCK duty-cycle skew
+    default:
+        return 0;
+    }
+}
+#endif // DDR_CONFIG_REG

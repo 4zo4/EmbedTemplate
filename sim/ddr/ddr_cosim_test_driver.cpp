@@ -23,13 +23,13 @@ void init_ddr4_top(const volatile sig_atomic_t &terminated);
 volatile sig_atomic_t terminated = 0;
 void (*sim_step[2])(uint32_t){};
 
-const uint8_t profile[] = {DDR_PROCESS_CORNER_TT, DDR_PROCESS_CORNER_FF, DDR_PROCESS_CORNER_SS};
+const uint8_t profile[] = {DDR_PROCESS_CORNER_TT, DDR_PROCESS_CORNER_FF, DDR_PROCESS_CORNER_SS, DDR_PROCESS_CORNER_SF, DDR_PROCESS_CORNER_FS};
 const int     num_profiles = true ? sizeof(profile) / sizeof(profile[0]) : 1;
 
 static void simStepCycles(uint32_t cycles)
 {
-    sim_step[0](cycles); // ddr4
-    sim_step[1](cycles); // lpddr5
+    sim_step[0](cycles); // DDR4
+    sim_step[1](cycles); // LPDDR5
 }
 
 static std::string get_log_path(const std::string &filename)
@@ -48,7 +48,7 @@ std::string get_vcd_path(const char *waveform_name)
 
 static bool run_ddr4_corner_sweep(DdrMbox *mbox)
 {
-    std::printf("\n[TEST 1] DDR4 3-Stage PHY + LiteDRAM Corner Sweep (TT / FF / SS)\n");
+    std::printf("\n[TEST 1] DDR4 3-Stage PHY + LiteDRAM Corner Sweep\n");
 
     for (int ch = 0; ch < DDR_NUM_DDR4_CHANNELS; ++ch) {
         for (int i = 0; i < num_profiles; ++i) {
@@ -69,7 +69,7 @@ static bool run_ddr4_corner_sweep(DdrMbox *mbox)
 
 static bool run_lpddr5_corner_sweep(DdrMbox *mbox)
 {
-    std::printf("\n[TEST 2] LPDDR5 6-Stage PHY + Loopback Corner Sweep (TT / FF / SS)\n");
+    std::printf("\n[TEST 2] LPDDR5 6-Stage PHY + Loopback Corner Sweep\n");
 
     for (int ch = DDR_NUM_DDR4_CHANNELS; ch < DDR_NUM_CHANNELS; ++ch) {
         for (int i = 0; i < num_profiles; ++i) {
@@ -98,7 +98,7 @@ static bool run_lpddr5_corner_sweep(DdrMbox *mbox)
             dispatch_to_lpddr5(mbox, ch, EVT_DDR_CTRL_UPDATE);
             std::printf("  LPDDR5 Corner %s Loopback Read: 0x%08x\n", corner_name(profile[i], true), lp_mbox.fifo_rd_data);
             if (lp_mbox.fifo_rd_data != 0x8001A55AU) {
-                std::fprintf(stderr, "  [FAIL]  LPDDR5 channel %d expected 0x8001A55A, got 0x%08x\n", ch, lp_mbox.fifo_rd_data);
+                std::fprintf(stderr, "  [FAIL] LPDDR5 channel %d expected 0x8001A55A, got 0x%08x\n", ch, lp_mbox.fifo_rd_data);
                 return false;
             }
         }
@@ -149,7 +149,7 @@ static bool run_channel_impairment_test(DdrMbox *mbox)
                 DDR_CFG_PROCESS_CORNER(DDR_CORNER_TT) |
                 DDR_CFG_TEMP(25);
             if (dispatch_to_ddr4(mbox, ch, EVT_DDR_START_TRAIN) != 0) {
-                std::fprintf(stderr, "  [FAIL]  DDR4 channel %d clean baseline training failed!\n", ch);
+                std::fprintf(stderr, "  [FAIL] DDR4 channel %d clean baseline training failed!\n", ch);
                 return false;
             }
 
@@ -176,7 +176,7 @@ static bool run_channel_impairment_test(DdrMbox *mbox)
                 ch, (unsigned long long)pattern, (unsigned long long)impaired_rd, (unsigned long long)err_bits);
             // clang-format on
             if (err_bits == 0) {
-                std::fprintf(stderr, "  [FAIL]  DDR4 channel %d expected bit errors under closed post-training eye!\n", ch);
+                std::fprintf(stderr, "  [FAIL] DDR4 channel %d expected bit errors under closed post-training eye!\n", ch);
                 return false;
             }
 
@@ -194,7 +194,7 @@ static bool run_channel_impairment_test(DdrMbox *mbox)
                 ch, (unsigned long long)pattern, (unsigned long long)recovered_rd);
             // clang-format on
             if (recovered_rd != pattern) {
-                std::fprintf(stderr, "  [FAIL]  DDR4 channel %d AXI read failed to recover after clearing impairments!\n", ch);
+                std::fprintf(stderr, "  [FAIL] DDR4 channel %d AXI read failed to recover after clearing impairments!\n", ch);
                 return false;
             }
         }
@@ -205,7 +205,7 @@ static bool run_channel_impairment_test(DdrMbox *mbox)
 
 int main()
 {
-    DdrMbox     mbox[DDR_NUM_CHANNELS]{};
+    DdrMbox mbox[DDR_NUM_CHANNELS]{};
 
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log_set_level(DOMAIN_SYS, ENTITY_DDR, LOG_LEVEL_INFO);

@@ -378,7 +378,7 @@ int ddr4_training(DdrMboxDdr4 &mbox, Vddr_sim *top)
     if (isi_3pct)
         n += std::snprintf(imp_config_str + n, sizeof(imp_config_str) - n, ", isi=%u%%", isi_3pct * 3u);
     // clang-format off
-    LOG_DDR_INFO("Running DDR4 3-stage PHY training (channel %d corner %s, temp=%d°C%s)...",
+    LOG_DDR_INFO("Running DDR4 3-stage PHY training (channel %d, corner %s, temp=%d°C%s)...",
         active_ddr4_ch, corner_name(corner, true), temp_c, imp_config_str);
     // clang-format on
     LOG_DDR_INFO("Starting DDR4 PHY Stage 1 analog training (MDL/ZQ/PBD/2D Eye)...");

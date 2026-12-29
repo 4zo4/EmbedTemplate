@@ -293,24 +293,21 @@ int lpddr5_post_training(DdrMboxLpddr5 &mbox, int ch, uint32_t event_notify)
         ((event_notify & EVT_DDR_CTRL_UPDATE) && (mbox.ctrl & DDR_CTRL_RUN_PERIODIC_TRACK));
 
     if (pvt_commit) {
-        const uint32_t pvt_dirty = mbox.dirty_bm & LPDDR5_PVT_DIRTY_MASK;
+        const uint32_t             pvt_dirty = mbox.dirty_bm & LPDDR5_PVT_DIRTY_MASK;
+        const ddr_process_corner_t corner = static_cast<ddr_process_corner_t>(DDR_GET_PROCESS_CORNER(mbox.config));
         if (pvt_dirty & LPDDR5_DIRTY_TEMP_MASK) {
-            const uint8_t corner = DDR_GET_PROCESS_CORNER(mbox.config);
             const int16_t temp_c = DDR_GET_TEMP(mbox.config);
             top->temp_c = clamp_i16(temp_c, DDR_TEMP_MIN_C, DDR_TEMP_MAX_C);
             // clang-format off
-            const int8_t corner_volt = (corner == DDR_PROCESS_CORNER_FF) ? -10 :
-                                       (corner == DDR_PROCESS_CORNER_SS) ? 10 : 0;
+            const int8_t corner_volt = corner_volt_offset(corner);
             top->volt_delta_mv = static_cast<int8_t>(std::clamp<int32_t>(
                 mbox.volt_delta_mv + corner_volt, -50, 50));
             // clang-format on
         }
 
         if (pvt_dirty & LPDDR5_DIRTY_VOLT_MASK) {
-            const uint8_t corner = DDR_GET_PROCESS_CORNER(mbox.config);
             // clang-format off
-            const int8_t  corner_volt = (corner == DDR_PROCESS_CORNER_FF) ? -10 :
-                                        (corner == DDR_PROCESS_CORNER_SS) ? 10 : 0;
+            const int8_t corner_volt = corner_volt_offset(corner);
             top->volt_delta_mv = static_cast<int8_t>(std::clamp<int32_t>(
                 mbox.volt_delta_mv + corner_volt, -50, 50));
             // clang-format on
@@ -318,7 +315,7 @@ int lpddr5_post_training(DdrMboxLpddr5 &mbox, int ch, uint32_t event_notify)
 
         if (pvt_dirty & LPDDR5_DIRTY_DCD_MASK) {
             top->injected_dcd = static_cast<int8_t>(std::clamp<int32_t>(
-                mbox.injected_dcd, -15, 15
+                mbox.injected_dcd + corner_dcd_offset(corner), -15, 15
             ));
         }
 
@@ -352,23 +349,23 @@ int lpddr5_training(DdrMboxLpddr5 &mbox, int ch, uint32_t event_notify)
     Lpddr5ChAmi_t               *ami = ddr5[ch].ami;
     Vlpddr5_phy                 *top = ddr5[ch].top;
 
-    int16_t temp_c = DDR_GET_TEMP(mbox.config);
-    uint8_t corner = DDR_GET_PROCESS_CORNER(mbox.config);
+    int16_t              temp_c = DDR_GET_TEMP(mbox.config);
+    ddr_process_corner_t corner = static_cast<ddr_process_corner_t>(DDR_GET_PROCESS_CORNER(mbox.config));
 
     // Apply corner & thermal offsets before running training sweeps
-    // clang-format off
-    int8_t corner_volt = (corner == DDR_PROCESS_CORNER_FF) ? -10 :
-                         (corner == DDR_PROCESS_CORNER_SS) ? 10 : 0;
+    int8_t corner_volt = corner_volt_offset(corner);
+
     top->temp_c = temp_c;
     top->volt_delta_mv = static_cast<int8_t>(std::clamp<int32_t>(
-        mbox.volt_delta_mv + corner_volt, -50, 50));
+        mbox.volt_delta_mv + corner_volt, -50, 50
+    ));
     top->injected_dcd = static_cast<int8_t>(std::clamp<int32_t>(
-        mbox.injected_dcd, -15, 15));
-    // clang-format on
+        mbox.injected_dcd + corner_dcd_offset(corner), -15, 15
+    ));
 
     uint32_t mask = (mbox.stage_mask != 0U) ? mbox.stage_mask : DDR_STAGE_ALL;
     // clang-format off
-    LOG_DDR_INFO("Running LPDDR5 6-stage PHY training (channel %d corner %s, temp=%d°C, mask=0x%02x)...",
+    LOG_DDR_INFO("Running LPDDR5 6-stage PHY training (channel %d, corner %s, temp=%d°C, mask=0x%02x)...",
                 ddr5[ch].ch, corner_name(corner, true), temp_c, mask);
     // clang-format on
 
@@ -420,7 +417,7 @@ int lpddr5_training(DdrMboxLpddr5 &mbox, int ch, uint32_t event_notify)
         mbox.status = status;
 
         if (ddr5[ch].ami && ddr5[ch].ami->top && ddr5[ch].ami->top->is_active()) {
-            uint8_t corner = DDR_GET_PROCESS_CORNER(mbox.config);
+            ddr_process_corner_t corner = static_cast<ddr_process_corner_t>(DDR_GET_PROCESS_CORNER(mbox.config));
             if (ch == EYE_LPDDR5_CH && corner == EYE_LPDDR5_CORNER) {
                 // clang-format off
                 const char* corner_str = corner_name(corner, false);
