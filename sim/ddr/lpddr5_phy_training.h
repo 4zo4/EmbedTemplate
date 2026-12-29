@@ -1,19 +1,7 @@
 #pragma once
 
+// LPDDR5 Training Result Telemetry
 namespace ddr_sim {
-
-// =============================================================================
-// LPDDR5 Training Stage Bitmask & Result Telemetry
-// =============================================================================
-enum TrainStageMask : uint32_t {
-    STAGE_ZQ_CAL = (1u << 0),
-    STAGE_CBT = (1u << 1),
-    STAGE_WCK2CK = (1u << 2),
-    STAGE_READ_EYE = (1u << 3),
-    STAGE_WRITE_EYE = (1u << 4),
-    STAGE_DCA_TRACKING = (1u << 5),
-    STAGE_ALL = 0x3Fu
-};
 
 struct Eye2DResult {
     bool    passed = false;
@@ -57,9 +45,7 @@ struct Lpddr5TrainResults {
     int8_t   track_rd_offset = 0;
 };
 
-// =============================================================================
-// Hardware Pin / Cycle Abstraction (Bound by ddr_cosim.cpp to Vlpddr5_phy_top)
-// =============================================================================
+// Hardware Pin / Cycle Abstraction
 struct PhyPinOps {
     std::function<void(uint32_t cycles)> tick;
 
@@ -91,15 +77,13 @@ struct PhyPinOps {
     std::function<uint16_t(uint8_t *dmi_out, bool *valid_out)> ctrl_rd_fifo;
 };
 
-// =============================================================================
-// 6-Stage LPDDR5 Training Engine
-// =============================================================================
+// 6-Stage LPDDR5 Training Control
 class Lpddr5TrainingCtrl {
   public:
     explicit Lpddr5TrainingCtrl(PhyPinOps ops);
 
     // Executes requested stages in strict JEDEC dependency order
-    bool RunTraining(uint32_t stage_mask = STAGE_ALL);
+    bool RunTraining(TrainStageMask stage_mask = STAGE_ALL);
 
     // Runtime periodic oscillator check (call from cosim loop on thermal update)
     void RunPeriodicTracking();

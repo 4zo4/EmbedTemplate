@@ -363,16 +363,16 @@ int lpddr5_training(DdrMboxLpddr5 &mbox, int ch, uint32_t event_notify)
         mbox.injected_dcd + corner_dcd_offset(corner), -15, 15
     ));
 
-    uint32_t mask = (mbox.stage_mask != 0U) ? mbox.stage_mask : DDR_STAGE_ALL;
+    TrainStageMask stage_mask = (mbox.stage_mask != 0U) ? static_cast<TrainStageMask>(mbox.stage_mask & STAGE_ALL) : STAGE_ALL;
     // clang-format off
-    LOG_DDR_INFO("Running LPDDR5 6-stage PHY training (channel %d, corner %s, temp=%d°C, mask=0x%02x)...",
-                ddr5[ch].ch, corner_name(corner, true), temp_c, mask);
+    LOG_DDR_INFO("Running LPDDR5 %u-stage PHY training (channel %d, corner %s, temp=%d°C, mask=0x%02x)...",
+                NUM_BITS(stage_mask), ddr5[ch].ch, corner_name(corner, true), temp_c, stage_mask);
     // clang-format on
 
     lpddr5_update_ami(ami, top);
     config_ami_impairments(ami, mbox.config);
 
-    bool        ok = pmu.RunTraining(mask);
+    bool        ok = pmu.RunTraining(stage_mask);
     const auto &r = pmu.results();
 
     mbox.completed_stages = r.completed_stages;

@@ -5,6 +5,7 @@
 #include <cstring>
 
 #include "ddr_sim.h"
+#include "ddr_sim_lpddr5.h"
 #include "log.h"
 #include "log_marker.h"
 #include "lpddr5_phy_training.h"
@@ -58,7 +59,7 @@ Lpddr5TrainingCtrl::Lpddr5TrainingCtrl(PhyPinOps ops)
     }
 }
 
-bool Lpddr5TrainingCtrl::RunTraining(uint32_t stage_mask)
+bool Lpddr5TrainingCtrl::RunTraining(TrainStageMask stage_mask)
 {
     results_.completed_stages = 0;
     results_.failed_stages = 0;

@@ -15,7 +15,7 @@ extern "C" {
 #define DDR_STATUS_ZQ_CALIBRATED (1u << 3)
 #define DDR_STATUS_RDQS_GATE_LOCKED (1u << 4)
 
-// Training Stage Bitmask (matches ddr_sim::TrainStageMask)
+// Training Stage Bitmask
 #define DDR_STAGE_ZQ_CAL (1u << 0)
 #define DDR_STAGE_CBT (1u << 1)
 #define DDR_STAGE_WCK2CK (1u << 2)
@@ -23,6 +23,16 @@ extern "C" {
 #define DDR_STAGE_WRITE_EYE (1u << 4)
 #define DDR_STAGE_DCA_TRACKING (1u << 5)
 #define DDR_STAGE_ALL 0x0000003Fu
+
+enum TrainStageMask : uint32_t {
+    STAGE_ZQ_CAL = DDR_STAGE_ZQ_CAL,
+    STAGE_CBT = DDR_STAGE_CBT,
+    STAGE_WCK2CK = DDR_STAGE_WCK2CK,
+    STAGE_READ_EYE = DDR_STAGE_READ_EYE,
+    STAGE_WRITE_EYE = DDR_STAGE_WRITE_EYE,
+    STAGE_DCA_TRACKING = DDR_STAGE_DCA_TRACKING,
+    STAGE_ALL = DDR_STAGE_ALL
+};
 
 // =============================================================================
 // Shared 2D Eye & Training Telemetry Layout (POD C/C++ ABI)

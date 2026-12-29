@@ -16,6 +16,7 @@
 #define POW2(n) ((n) <= 1 ? 2 : 1u << (32 - __builtin_clz((n) - 1)))
 #define LOWEST_BIT(mask) __builtin_ctz(mask)
 #define HIGHEST_BIT(mask) (31 - __builtin_clz(mask))
+#define NUM_BITS(mask) __builtin_popcount(mask)
 #else
 #define POW2_B1(n) ((n) | ((n) >> 1))
 #define POW2_B2(n) (POW2_B1(n) | (POW2_B1(n) >> 2))
