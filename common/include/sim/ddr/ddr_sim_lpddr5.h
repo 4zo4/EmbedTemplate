@@ -10,6 +10,8 @@ extern "C" {
 #define DDR_CTRL_SOFT_RESET (1u << 2)         /* 0x04: Reset PHY + DRAM model */
 #define DDR_CTRL_FIFO_WRITE_TRIG (1u << 3)    /* 0x08: Mission-mode WR_FIFO push */
 #define DDR_CTRL_FIFO_READ_TRIG (1u << 4)     /* 0x10: Mission-mode RD_FIFO pop */
+#define DDR_CTRL_ZQ_CAL_START (1u << 5)       /* 0x20: Command-based MPC ZQCAL START (0x08) */
+#define DDR_CTRL_ZQ_CAL_LATCH (1u << 6)       /* 0x40: Command-based MPC ZQCAL LATCH (0x09) */
 
 // DDR_STATUS Register Bits
 #define DDR_STATUS_ZQ_CALIBRATED (1u << 3)
@@ -34,9 +36,7 @@ enum TrainStageMask : uint32_t {
     STAGE_ALL = DDR_STAGE_ALL
 };
 
-// =============================================================================
 // Shared 2D Eye & Training Telemetry Layout (POD C/C++ ABI)
-// =============================================================================
 typedef struct {
     uint8_t passed;
     uint8_t center_tap;

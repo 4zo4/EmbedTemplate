@@ -150,7 +150,6 @@ module lpddr5_dram_model
     .mr42 (mr42), .mr46 (mr46), .mr57 (mr57)
   );
 
-  assign hw_zquf_set           = 1'b0;
   assign hw_refresh_multiplier = rm_comb;
   assign hw_rdqstfs            = 1'b0;
   assign hw_rfm_req            = 1'b0;
@@ -174,41 +173,62 @@ module lpddr5_dram_model
   logic zq_started;
   logic wck2dqi_running;
   logic wck2dqo_running;
+  logic [15:0] zq_bg_cnt;
+  wire  [15:0] zq_bg_period = 16'd64 << mr28.zq_interval;
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n || mr28.zq_reset) begin
       zq_started      <= 1'b0;
       zq_calibrated   <= 1'b0;
+      zq_bg_cnt       <= 16'd0;
+      hw_zquf_set     <= 1'b0;
       wck2dqi_running <= 1'b0;
       wck2dqo_running <= 1'b0;
       hw_wck2dqi_cnt  <= 16'd1024;
       hw_wck2dqo_cnt  <= 16'd1024;
-    end else if (mpc_valid) begin
-      case (mpc_op)
-        MPC_ZQCAL_START: zq_started <= 1'b1;
-        MPC_ZQCAL_LATCH: begin
-          if (zq_started) begin
-            zq_calibrated <= 1'b1;
-            zq_started    <= 1'b0;
+    end else begin
+      hw_zquf_set <= 1'b0;
+
+      if (!mr28.zq_mode && !mr28.zq_stop) begin
+        if (zq_bg_cnt >= zq_bg_period) begin
+          zq_bg_cnt     <= 16'd0;
+          zq_calibrated <= 1'b1;
+          hw_zquf_set   <= 1'b1; // Pulse MR4[5] ZQ Update Flag
+        end else begin
+          zq_bg_cnt <= zq_bg_cnt + 16'd1;
+        end
+      end else begin
+        zq_bg_cnt <= 16'd0;
+      end
+
+      if (mpc_valid) begin
+        case (mpc_op)
+          MPC_ZQCAL_START: zq_started <= 1'b1;
+          MPC_ZQCAL_LATCH: begin
+            if (zq_started) begin
+              zq_calibrated <= 1'b1;
+              zq_started    <= 1'b0;
+              hw_zquf_set   <= 1'b1;
+            end
           end
-        end
-        MPC_WCK2DQI_START: begin
-          wck2dqi_running <= 1'b1;
-          // Nominal count scaled by MR37 runtime minus PVT slowdown
-          hw_wck2dqi_cnt <= (16'(mr37_shadow.wck2dqi_timer_rt) * 16'd64)
-                            - 16'(signed'(temp_delta_c) * 2)
-                            + 16'(signed'(volt_delta_mv));
-        end
-        MPC_WCK2DQI_STOP: wck2dqi_running <= 1'b0;
-        MPC_WCK2DQO_START: begin
-          wck2dqo_running <= 1'b1;
-          hw_wck2dqo_cnt <= (16'(mr40_shadow.wck2dqo_timer_rt) * 16'd64)
-                            - 16'(signed'(temp_delta_c) * 2)
-                            + 16'(signed'(volt_delta_mv));
-        end
-        MPC_WCK2DQO_STOP: wck2dqo_running <= 1'b0;
-        default: ;
-      endcase
+          MPC_WCK2DQI_START: begin
+            wck2dqi_running <= 1'b1;
+            // Nominal count scaled by MR37 runtime minus PVT slowdown
+            hw_wck2dqi_cnt <= (16'(mr37_shadow.wck2dqi_timer_rt) * 16'd64)
+                              - 16'(signed'(temp_delta_c) * 2)
+                              + 16'(signed'(volt_delta_mv));
+          end
+          MPC_WCK2DQI_STOP: wck2dqi_running <= 1'b0;
+          MPC_WCK2DQO_START: begin
+            wck2dqo_running <= 1'b1;
+            hw_wck2dqo_cnt <= (16'(mr40_shadow.wck2dqo_timer_rt) * 16'd64)
+                              - 16'(signed'(temp_delta_c) * 2)
+                              + 16'(signed'(volt_delta_mv));
+          end
+          MPC_WCK2DQO_STOP: wck2dqo_running <= 1'b0;
+          default: ;
+        endcase
+      end
     end
   end
 

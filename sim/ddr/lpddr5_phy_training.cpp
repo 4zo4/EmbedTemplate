@@ -23,6 +23,7 @@ constexpr uint8_t MR_ADDR_MR16 = 0x10; // FSP-OP / FSP-WR / CBT
 constexpr uint8_t MR_ADDR_MR18 = 0x12; // WCK2CK Leveling / WCK ON
 constexpr uint8_t MR_ADDR_MR24 = 0x18; // DFE Quantity
 constexpr uint8_t MR_ADDR_MR26 = 0x1A; // DCM Start/Stop & Status
+constexpr uint8_t MR_ADDR_MR28 = 0x1C; //
 constexpr uint8_t MR_ADDR_MR30 = 0x1E; // WCK DCA
 constexpr uint8_t MR_ADDR_MR31 = 0x1F; // Lower-Byte DQ Cal Ctrl
 constexpr uint8_t MR_ADDR_MR32 = 0x20; // Upper-Byte DQ Cal Ctrl
@@ -99,12 +100,18 @@ bool Lpddr5TrainingCtrl::RunTraining(TrainStageMask stage_mask)
 // Stage 1: ZQ Calibration (MPC Start -> tZQCAL -> MPC Latch)
 bool Lpddr5TrainingCtrl::Stage1_ZqCalibration()
 {
+    ops_.mrw(MR_ADDR_MR28, 0x20); // Select Command-Based ZQ mode (MR28 OP[5]=1)
+
     ops_.mpc(MPC_ZQCAL_START);
     ops_.tick(16);
     ops_.mpc(MPC_ZQCAL_LATCH);
     ops_.tick(4);
 
     results_.zq_ok = ops_.get_zq_calibrated();
+    if (results_.zq_ok) {
+        // Restore JEDEC default MR28: Background mode (OP[5]=0), 64ms interval (OP[3:2]=01B)
+        ops_.mrw(MR_ADDR_MR28, 0x04);
+    }
     LOG_DDR_INFO("ZQ Calibrated = %s", results_.zq_ok ? "PASS" : "FAIL");
     return results_.zq_ok;
 }
@@ -139,8 +146,11 @@ bool Lpddr5TrainingCtrl::Stage2_CommandBusTraining()
         ops_.set_ca_tap(results_.ca_eye.center_tap);
         ops_.mrw(MR_ADDR_MR12, results_.ca_eye.center_vref & 0x7F);
     }
-
-    LOG_DDR_INFO("LPDDR5 PHY Training CA 2D Eye: center=(tap=%u, vref=%u) width=%u height=%u", results_.ca_eye.center_tap, results_.ca_eye.center_vref, results_.ca_eye.eye_width, results_.ca_eye.eye_height);
+    // clang-format off
+    LOG_DDR_INFO("Command Bus Training %s CA 2D Eye: center=(tap=%u, vref=%u) width=%u height=%u",
+        results_.ca_eye.passed ? "PASS" : "FAIL", results_.ca_eye.center_tap,
+        results_.ca_eye.center_vref, results_.ca_eye.eye_width, results_.ca_eye.eye_height);
+    // clang-format on
     return results_.ca_eye.passed;
 }
 
@@ -173,7 +183,10 @@ bool Lpddr5TrainingCtrl::Stage3_Wck2CkLeveling()
         ops_.set_wck_tap(results_.wck_center_tap);
     }
 
-    LOG_DDR_INFO("LPDDR5 PHY Training WCK2CK Leveling: %s (locked tap=%u)", results_.wck2ck_ok ? "PASS" : "FAIL", results_.wck_center_tap);
+    // clang-format off
+    LOG_DDR_INFO("WCK2CK Leveling Training %s: (locked tap=%u)",
+        results_.wck2ck_ok ? "PASS" : "FAIL", results_.wck_center_tap);
+    // clang-format on
     return results_.wck2ck_ok;
 }
 
@@ -257,7 +270,10 @@ bool Lpddr5TrainingCtrl::Stage4_ReadTraining()
         ops_.set_host_rx_vref(results_.rd_eye.center_vref);
     }
 
-    LOG_DDR_INFO("RD Gate tap=%u | RD 2D Eye: center=(tap=%u, vref=%u) width=%u height=%u", results_.rdqs_gate_tap, results_.rd_eye.center_tap, results_.rd_eye.center_vref, results_.rd_eye.eye_width, results_.rd_eye.eye_height);
+    // clang-format off
+    LOG_DDR_INFO("Read Training %s RD Gate tap=%u | RD 2D Eye: center=(tap=%u, vref=%u) width=%u height=%u", results_.rd_eye.passed ? "PASS" : "FAIL",
+        results_.rdqs_gate_tap, results_.rd_eye.center_tap, results_.rd_eye.center_vref, results_.rd_eye.eye_width, results_.rd_eye.eye_height);
+    // clang-format off
     return results_.rd_eye.passed;
 }
 
@@ -324,8 +340,13 @@ bool Lpddr5TrainingCtrl::Stage5_WriteTraining()
         ops_.mrw(MR_ADDR_MR15, results_.wr_eye_byte1.center_vref & 0x7F);
     }
 
-    LOG_DDR_INFO("WR 2D Eye B0: center=(tap=%u, vref=%u) w=%u h=%u | B1: center=(tap=%u, vref=%u) w=%u h=%u", results_.wr_eye_byte0.center_tap, results_.wr_eye_byte0.center_vref, results_.wr_eye_byte0.eye_width, results_.wr_eye_byte0.eye_height, results_.wr_eye_byte1.center_tap, results_.wr_eye_byte1.center_vref, results_.wr_eye_byte1.eye_width, results_.wr_eye_byte1.eye_height);
-    return results_.wr_eye_byte0.passed && results_.wr_eye_byte1.passed;
+    bool ok = results_.wr_eye_byte0.passed && results_.wr_eye_byte1.passed;
+    // clang-format off
+    LOG_DDR_INFO("Write Training %s 2D Eye B0: center=(tap=%u, vref=%u) w=%u h=%u | B1: center=(tap=%u, vref=%u) w=%u h=%u", ok ? "PASS" : "FAIL",
+         results_.wr_eye_byte0.center_tap, results_.wr_eye_byte0.center_vref, results_.wr_eye_byte0.eye_width, results_.wr_eye_byte0.eye_height,
+         results_.wr_eye_byte1.center_tap, results_.wr_eye_byte1.center_vref, results_.wr_eye_byte1.eye_width, results_.wr_eye_byte1.eye_height);
+    // clang-format off
+    return ok;
 }
 
 // Stage 6: Duty Cycle Adjuster (DCA) & Interval Oscillator Baseline Capture
@@ -377,8 +398,12 @@ bool Lpddr5TrainingCtrl::Stage6_DcaAndOscInit()
     results_.base_wck2dqo_cnt =
         (static_cast<uint16_t>(ops_.mrr(MR_ADDR_MR39)) << 8) | ops_.mrr(MR_ADDR_MR38);
 
-    LOG_DDR_INFO("DCA=(L:%u, U:%u) | Baseline Osc WCK2DQI=%u, WCK2DQO=%u", dca_l, dca_u, results_.base_wck2dqi_cnt, results_.base_wck2dqo_cnt);
-    return (results_.base_wck2dqi_cnt > 0) && (results_.base_wck2dqo_cnt > 0);
+    bool ok = (results_.base_wck2dqi_cnt > 0) && (results_.base_wck2dqo_cnt > 0);
+    // clang-format off
+    LOG_DDR_INFO("DCA & OSC Training %s DCA=(L:%u, U:%u) | Baseline Osc WCK2DQI=%u, WCK2DQO=%u",
+        ok ? "PASS" : "FAIL", dca_l, dca_u, results_.base_wck2dqi_cnt, results_.base_wck2dqo_cnt);
+    // clang-format on
+    return ok;
 }
 
 // Runtime Periodic VT Drift Compensation (via WCK2DQI / WCK2DQO Oscillators)
