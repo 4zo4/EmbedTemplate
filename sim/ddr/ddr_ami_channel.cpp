@@ -322,7 +322,7 @@ void DdrAmiChannel::rebuild_eye_cache()
         min_lo = std::min(min_lo, max_low[s]);
     }
     // clang-format off
-    LOG_DDR_DEBUG("AMI eye cache: temp=%dC dfe=%d open_s=[%d..%d](center_tap=%d) min_high=[%.3f..%.3f] max_low=[%.3f..%.3f]",
+    LOG_DDR_DEBUG("AMI eye cache: temp=%d°C dfe=%d open_s=[%d..%d](center_tap=%d) min_high=[%.3f..%.3f] max_low=[%.3f..%.3f]",
         cfg_.temp_c, cfg_.dfe_mode, first_open, last_open, eye_center_tap, min_hi, max_hi, min_lo, max_lo);
     // clang-format on
 }

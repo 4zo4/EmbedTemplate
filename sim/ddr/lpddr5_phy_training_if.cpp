@@ -585,7 +585,7 @@ ddr_sim::PhyPinOps init_lpddr5_PinOps(Lpddr5ChSim_t *ch)
         return fb;
     };
 
-    ops.ctrl_wr_fifo = [dut](uint16_t dq, uint8_t dmi) {
+    ops.ctrl_wr_fifo = [dut, ch](uint16_t dq, uint8_t dmi) {
         dut->ctrl_wr_data = dq;
         dut->ctrl_wr_dmi = dmi & 0x03U;
         dut->ctrl_wr_valid = 1;
@@ -593,12 +593,12 @@ ddr_sim::PhyPinOps init_lpddr5_PinOps(Lpddr5ChSim_t *ch)
         dut->ctrl_wr_valid = 0;
         simStepCycles(1);
         // clang-format off
-        LOG_DDR_DEBUG("LPDDR5 ctrl_wr_fifo: dq=0x%04x dmi=0x%x phy_dq_tx_tap=%u chan_wr_skew=0x%016llx",
-            dq, dmi & 0x03U, static_cast<uint8_t>(dut->phy_dq_tx_tap), static_cast<unsigned long long>(dut->chan_wr_skew));
+        LOG_DDR_DEBUG("LPDDR5 channel %d ctrl_wr_fifo: dq=0x%04x dmi=0x%x phy_dq_tx_tap=%u chan_wr_skew=0x%016llx",
+            ch->ch, dq, dmi & 0x03U, static_cast<uint8_t>(dut->phy_dq_tx_tap), static_cast<unsigned long long>(dut->chan_wr_skew));
         // clang-format on
     };
 
-    ops.ctrl_rd_fifo = [dut](uint8_t *dmi_out, bool *valid_out) -> uint16_t {
+    ops.ctrl_rd_fifo = [dut, ch](uint8_t *dmi_out, bool *valid_out) -> uint16_t {
         dut->ctrl_rd_valid = 1;
         simStepCycles(1);
         dut->ctrl_rd_valid = 0;
@@ -621,8 +621,8 @@ ddr_sim::PhyPinOps init_lpddr5_PinOps(Lpddr5ChSim_t *ch)
             *valid_out = valid;
 
         // clang-format off
-        LOG_DDR_DEBUG("LPDDR5 ctrl_rd_fifo: valid=%u wait=%d data=0x%04x dmi=0x%x phy_rdqs_rx_tap=%u",
-            valid ? 1U : 0U, wait, data, dmi, static_cast<uint8_t>(dut->phy_rdqs_rx_tap));
+        LOG_DDR_DEBUG("LPDDR5 channel %d ctrl_rd_fifo: valid=%u wait=%d data=0x%04x dmi=0x%x phy_rdqs_rx_tap=%u",
+            ch->ch, valid ? 1U : 0U, wait, data, dmi, static_cast<uint8_t>(dut->phy_rdqs_rx_tap));
         // clang-format on
         return data;
     };

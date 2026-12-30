@@ -210,13 +210,13 @@ int main()
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     log_set_level(DOMAIN_SYS, ENTITY_DDR, LOG_LEVEL_INFO);
 
+    std::printf("[REGRESSION] Standalone DDR simulation test start\n");
+
 #if defined(ENABLE_TRACE) && (ENABLE_TRACE == 1)
     Verilated::traceEverOn(true);
 #endif
     init_ddr4_top(terminated);
     init_lpddr5_top();
-
-    std::printf("\n[REGRESSION] Standalone DDR simulation test start\n");
 
     bool ok = true;
     ok = run_ddr4_corner_sweep(mbox) && ok;
